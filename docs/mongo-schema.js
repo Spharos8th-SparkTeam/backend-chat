@@ -1,0 +1,220 @@
+// respark chat — MongoDB schema (draft)
+// MySQL ERD의 chat_room + chat_participant 를 chat_room 문서로 합치고,
+// 메시지 본문은 messages 컬렉션에 둔다.
+//
+// 사용:
+//   mongosh < docs/mongo-schema.js
+//   또는 mongosh 에서 load("docs/mongo-schema.js")
+
+const db = db.getSiblingDB("respark_chat");
+
+// -----------------------------------------------------
+// chat_room
+// - 상품당 구매자-판매자 1:1
+// - last_message_at 이 null 이면 목록 미노출 (첫 메시지 전)
+// - 나가기는 participants[].left_at (영구 soft leave)
+// - 1초 5회 초과 시 participants[].send_locked_until 로 10초 제한
+// -----------------------------------------------------
+db.createCollection("chat_room", {
+  validator: {
+    $jsonSchema: {
+      bsonType: "object",
+      required: [
+        "room_uuid",
+        "product_uuid",
+        "buyer_uuid",
+        "seller_uuid",
+        "status",
+        "participants",
+        "created_at",
+        "updated_at",
+      ],
+      properties: {
+        room_uuid: {
+          bsonType: "string",
+          minLength: 36,
+          maxLength: 36,
+          description: "채팅방 UUID (외부 API 식별자)",
+        },
+        product_uuid: {
+          bsonType: "string",
+          minLength: 36,
+          maxLength: 36,
+        },
+        buyer_uuid: {
+          bsonType: "string",
+          minLength: 36,
+          maxLength: 36,
+        },
+        seller_uuid: {
+          bsonType: "string",
+          minLength: 36,
+          maxLength: 36,
+        },
+        status: {
+          enum: ["OPEN", "CLOSED"],
+        },
+        last_message_at: {
+          bsonType: ["date", "null"],
+          description: "null 이면 목록에서 제외",
+        },
+        last_message_preview: {
+          bsonType: ["string", "null"],
+        },
+        participants: {
+          bsonType: "array",
+          minItems: 2,
+          maxItems: 2,
+          items: {
+            bsonType: "object",
+            required: ["member_uuid", "role", "unread_count"],
+            properties: {
+              member_uuid: {
+                bsonType: "string",
+                minLength: 36,
+                maxLength: 36,
+              },
+              role: {
+                enum: ["BUYER", "SELLER"],
+              },
+              left_at: {
+                bsonType: ["date", "null"],
+              },
+              unread_count: {
+                bsonType: "int",
+                minimum: 0,
+              },
+              send_locked_until: {
+                bsonType: ["date", "null"],
+                description: "레이트리밋 해제 시각",
+              },
+            },
+          },
+        },
+        created_at: { bsonType: "date" },
+        updated_at: { bsonType: "date" },
+      },
+    },
+  },
+  validationAction: "error",
+  validationLevel: "strict",
+});
+
+db.chat_room.createIndex({ room_uuid: 1 }, { unique: true, name: "uk_room_uuid" });
+db.chat_room.createIndex(
+  { product_uuid: 1, buyer_uuid: 1 },
+  { unique: true, name: "uk_room_product_buyer" },
+);
+db.chat_room.createIndex(
+  { "participants.member_uuid": 1, last_message_at: -1 },
+  { name: "ix_participant_member_last_message" },
+);
+db.chat_room.createIndex(
+  { seller_uuid: 1, last_message_at: -1 },
+  { name: "ix_room_seller_last_message" },
+);
+db.chat_room.createIndex(
+  { buyer_uuid: 1, last_message_at: -1 },
+  { name: "ix_room_buyer_last_message" },
+);
+
+// -----------------------------------------------------
+// messages
+// - 본문·미디어·시스템 메시지·번역 캐시
+// - media.purge_at: 첨부 최대 3개월 보관 정책용
+// -----------------------------------------------------
+db.createCollection("messages", {
+  validator: {
+    $jsonSchema: {
+      bsonType: "object",
+      required: [
+        "message_uuid",
+        "room_uuid",
+        "sender_role",
+        "message_type",
+        "created_at",
+      ],
+      properties: {
+        message_uuid: {
+          bsonType: "string",
+          minLength: 36,
+          maxLength: 36,
+        },
+        room_uuid: {
+          bsonType: "string",
+          minLength: 36,
+          maxLength: 36,
+        },
+        sender_uuid: {
+          bsonType: ["string", "null"],
+          description: "SYSTEM 메시지는 null 가능",
+        },
+        sender_role: {
+          enum: ["BUYER", "SELLER", "SYSTEM"],
+        },
+        message_type: {
+          enum: ["TEXT", "IMAGE", "VIDEO", "SYSTEM"],
+        },
+        system_code: {
+          bsonType: ["string", "null"],
+          // PURCHASE_REQUEST: 구매 신청 (판매자 수락/거절 UI)
+          // PAYMENT_REQUEST: 판매 승인 후 구매자 결제 안내
+          // PURCHASE_REJECTED: 판매자 거절 안내
+          enum: [
+            "PURCHASE_REQUEST",
+            "PAYMENT_REQUEST",
+            "PURCHASE_REJECTED",
+            "EXTERNAL_PAYMENT_WARNING",
+            "PERSONAL_INFO_WARNING",
+            null,
+          ],
+        },
+        body: {
+          bsonType: ["string", "null"],
+        },
+        media: {
+          bsonType: "array",
+          maxItems: 10,
+          items: {
+            bsonType: "object",
+            required: ["object_key", "file_type", "file_ext", "file_size", "sort_order"],
+            properties: {
+              object_key: { bsonType: "string" },
+              file_type: { enum: ["IMAGE", "VIDEO"] },
+              file_ext: { enum: ["png", "jpg", "jpeg", "mp4", "mov"] },
+              file_size: { bsonType: "long", minimum: NumberLong(1) },
+              sort_order: { bsonType: "int", minimum: 0, maximum: 9 },
+              purge_at: { bsonType: ["date", "null"] },
+            },
+          },
+        },
+        warning_code: {
+          bsonType: ["string", "null"],
+          enum: ["EXTERNAL_PAYMENT", "PERSONAL_INFO", null],
+        },
+        translations: {
+          bsonType: "array",
+          items: {
+            bsonType: "object",
+            required: ["language", "text", "provider", "translated_at"],
+            properties: {
+              language: { bsonType: "string" },
+              text: { bsonType: "string" },
+              provider: { bsonType: "string" },
+              translated_at: { bsonType: "date" },
+            },
+          },
+        },
+        created_at: { bsonType: "date" },
+      },
+    },
+  },
+  validationAction: "error",
+  validationLevel: "strict",
+});
+
+db.messages.createIndex({ message_uuid: 1 }, { unique: true, name: "uk_message_uuid" });
+db.messages.createIndex({ room_uuid: 1, created_at: 1 }, { name: "ix_room_time" });
+db.messages.createIndex({ "media.purge_at": 1 }, { name: "ix_media_purge" });
+
+print("respark_chat schema applied: chat_room, messages");
