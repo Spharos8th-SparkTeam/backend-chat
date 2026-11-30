@@ -68,7 +68,6 @@ backend-chat
 | :--- | :--- |
 | `MONGODB_URI` | MongoDB 연결 URI |
 | `SPRING_PROFILES_ACTIVE` | Spring Profile |
-| `SERVER_PORT` | 서버 포트 (기본 8085) |
 
 ### 실행
 
@@ -80,8 +79,8 @@ gradlew.bat bootRun
 ./gradlew bootRun
 ```
 
-- 서버 포트: `8085`
-- Swagger UI: `http://localhost:8085/swagger-ui/index.html`
+- 서버 포트: `0` (동적 할당, Eureka 등록용 포트 충돌 방지)
+- Swagger UI: 기동 로그에 출력된 포트 기준 `http://localhost:{port}/swagger-ui/index.html`
 
 ## 협업 및 Git 브랜치 전략
 
