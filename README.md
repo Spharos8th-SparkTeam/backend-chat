@@ -68,6 +68,7 @@ backend-chat
 | :--- | :--- |
 | `MONGODB_URI` | MongoDB 연결 URI |
 | `SPRING_PROFILES_ACTIVE` | Spring Profile |
+| `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). 운영은 `8085` |
 
 ### 실행
 
@@ -79,8 +80,9 @@ gradlew.bat bootRun
 ./gradlew bootRun
 ```
 
-- 서버 포트: `0` (동적 할당, Eureka 등록용 포트 충돌 방지)
-- Swagger UI: 기동 로그에 출력된 포트 기준 `http://localhost:{port}/swagger-ui/index.html`
+- 로컬 서버 포트: 기본 `0` (동적 할당). 고정하려면 `SERVER_PORT` 설정
+- 운영: Docker에 `SERVER_PORT=8085` 주입
+- Swagger UI: 기동 로그의 포트 기준 `http://localhost:{port}/swagger-ui/index.html`
 
 ## 협업 및 Git 브랜치 전략
 

@@ -57,8 +57,14 @@ jobs:
               --restart unless-stopped \
               --network spharos \
               -e MONGODB_URI \
+              -e SERVER_PORT=8085 \
               -e SPRING_PROFILES_ACTIVE=prod \
               "$IMAGE"
             test "$(docker inspect -f '{{.State.Running}}' chat-service)" = true
             docker ps --filter "name=^/chat-service$"
             docker logs --tail 50 chat-service
+            # spharos 네트워크에서 실제 HTTP 수신 포트 연결 검증
+            docker run --rm --network spharos curlimages/curl:8.5.0 \
+              --fail --silent --show-error --retry 10 --retry-delay 3 \
+              http://chat-service:8085/v3/api-docs > /dev/null
+
