@@ -5,6 +5,5 @@ server:
 spring:
   application:
     name: backend-chat
-  data:
-    mongodb:
-      uri: ${MONGODB_URI}
+  mongodb:
+    uri: ${MONGODB_URI}

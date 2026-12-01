@@ -13,6 +13,7 @@ import org.springframework.data.mongodb.core.mapping.Field;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Getter
 @Setter
@@ -55,4 +56,26 @@ public class ChatRoom {
 
     @Field("updated_at")
     private Instant updatedAt;
+
+    public Optional<ChatParticipant> findParticipant(String memberUuid) {
+        return participants.stream()
+                .filter((participant) -> participant.getMemberUuid().equals(memberUuid))
+                .findFirst();
+    }
+
+    public boolean isActiveParticipant(String memberUuid) {
+        return findParticipant(memberUuid)
+                .map((participant) -> participant.getLeftAt() == null)
+                .orElse(false);
+    }
+
+    // 영구 soft leave: left_at 만 채우고 문서는 유지
+    public void markParticipantLeft(String memberUuid, Instant leftAt) {
+        ChatParticipant participant = findParticipant(memberUuid)
+                .orElseThrow(() -> new IllegalArgumentException("participant not found"));
+        if (participant.getLeftAt() == null) {
+            participant.setLeftAt(leftAt);
+            this.updatedAt = leftAt;
+        }
+    }
 }

@@ -15,7 +15,7 @@ ReSpark(글로벌 완구 중고거래 플랫폼)의 **채팅 서비스**입니�
 - 메시지 번역
 - 채팅방 나가기 (soft delete)
 
-> 현재는 API 골격(stub) 단계이며, Document·CRUD는 DB 확정 후 구현한다.
+> 채팅방 Document·CRUD는 연동됨. 메시지 API는 stub 단계다.
 > 상세 요구사항은 `docs/feature-spec.md`를 따른다.
 
 ## 기술 스택
@@ -49,7 +49,7 @@ backend-chat
     ├── common/
     │   ├── config/SwaggerConfig.java
     │   └── error/
-    ├── room/          # 채팅방 (document, repository, api 골격)
+    ├── room/          # 채팅방 (document, repository, CRUD)
     └── message/       # 메시지 (document, repository, api 골격)
 ```
 
@@ -59,7 +59,7 @@ backend-chat
 ### 사전 준비
 
 - JDK 17
-- MongoDB (로컬 `localhost:27017`, 데이터베이스 `chat`)
+- MongoDB (로컬 `localhost:27017`, 데이터베이스 `respark_chat`)
 - `.env.example`을 참고해 로컬 `.env`를 구성한다
 
 ### 환경변수

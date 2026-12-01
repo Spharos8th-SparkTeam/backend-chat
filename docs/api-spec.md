@@ -3,7 +3,7 @@
 > 회원 식별은 Gateway 연동 전 `X-Member-UUID` 헤더로 받는다.
 > JWT 검증은 Gateway 책임이며 본 서비스에 Security/JWT를 두지 않는다.
 > 공식 API 시트에는 채팅 구분의 req/res가 아직 없다. 아래 URI는 기능명세서(No.23~25)와 Gateway 경로(`/api/v1/chats/**`)에 맞춘 **잠정 정의**다.
-> MongoDB Document·Repository 연동 전 API 골격은 stub이다. 스키마 확정 후 구현한다.
+> 채팅방 API(목록/생성/나가기)는 Mongo Document·Repository 연동 완료. 메시지 API는 아직 stub이다.
 
 | 요구사항 이름 | HTTP 메소드 | Version | URI | req | res | 비고 |
 |---|---|---|---|---|---|---|
@@ -14,10 +14,26 @@
 | 메시지 전송 | POST | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID<br>body: content, mediaKeys | MessageResponse | media 최대 10 |
 | 메시지 번역 | POST | /api/v1 | /chats/messages/{messageId}/translate | Header: X-Member-UUID<br>body: targetLanguage | MessageTranslateResponse | 번역 제공자 미확정 |
 
-## stub 동작
+## 프론트 연동 가능 API (현재)
 
-- 채팅방 목록 / 메시지 목록: 빈 배열
-- 채팅방 생성 / 나가기 / 메시지 전송 / 번역: `FEATURE_NOT_READY(501, 5100)`
+공통 헤더: `X-Member-UUID` (Gateway 전 회원 식별)
+
+| 연동 | Method | Path | 비고 |
+|---|---|---|---|
+| ✅ 가능 | POST | `/api/v1/chats` | 방 생성. body: `productId`, `sellerId`. 같은 product+buyer면 기존 방 반환 |
+| ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. 응답은 UUID·미리보기만 (닉네임/상품정보는 타 서비스) |
+| ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
+| ❌ 아직 | GET | `/api/v1/chats/{chatRoomId}/messages` | stub: 빈 배열 |
+| ❌ 아직 | POST | `/api/v1/chats/{chatRoomId}/messages` | stub: `FEATURE_NOT_READY(501, 5100)` |
+| ❌ 아직 | POST | `/api/v1/chats/messages/{messageId}/translate` | stub: `FEATURE_NOT_READY(501, 5100)` |
+
+## stub / 구현 동작
+
+- 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환
+- 채팅방 생성: `productId + buyer(X-Member-UUID)` 기준 기존 방 재사용, 없으면 생성
+- 채팅방 나가기: `participants[].left_at` soft leave
+- 메시지 목록: 빈 배열
+- 메시지 전송 / 번역: `FEATURE_NOT_READY(501, 5100)`
 
 ## 진행 상태
 
@@ -25,6 +41,8 @@
 |---|---|
 | 환경 설정 | 완료 |
 | 기능·API 문서 반영 | 완료 |
-| API 골격 / stub | 진행 |
-| MongoDB Document·CRUD | DB 확정 후 |
+| API 골격 / stub | 메시지 API stub 유지 |
+| MongoDB Document | 완료 |
+| 채팅방 CRUD | 완료 |
+| 메시지 CRUD | 다음 단계 |
 | 실시간(WebSocket)·번역·미디어 | 이후 단계 |
