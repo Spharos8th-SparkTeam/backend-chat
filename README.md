@@ -49,8 +49,8 @@ backend-chat
     ├── common/
     │   ├── config/SwaggerConfig.java
     │   └── error/
-    ├── room/          # 채팅방 API 골격
-    └── message/       # 메시지 API 골격
+    ├── room/          # 채팅방 (document, repository, api 골격)
+    └── message/       # 메시지 (document, repository, api 골격)
 ```
 
 
