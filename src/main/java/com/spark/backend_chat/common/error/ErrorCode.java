@@ -11,6 +11,8 @@ public enum ErrorCode {
     NOT_AUTHORIZED_OTHER(403, 4300, "권한이 없습니다"),
     CHAT_ROOM_NOT_FOUND(404, 4400, "채팅방을 찾을 수 없습니다"),
     MESSAGE_NOT_FOUND(404, 4401, "메시지를 찾을 수 없습니다"),
+    // 영구 퇴장한 구매자가 같은 상품으로 채팅방 생성을 다시 요청한 경우
+    CHAT_ROOM_ALREADY_LEFT(409, 4090, "이미 나간 채팅방입니다"),
     FEATURE_NOT_READY(501, 5100, "DB 연동 전 단계입니다. 곧 제공됩니다"),
     INTERNAL_SERVER_ERROR(500, 5000, "서버 내부 오류입니다");
 

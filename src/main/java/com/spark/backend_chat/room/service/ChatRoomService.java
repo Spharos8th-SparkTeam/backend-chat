@@ -2,31 +2,168 @@ package com.spark.backend_chat.room.service;
 
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.room.document.ChatParticipant;
+import com.spark.backend_chat.room.document.ChatRoom;
 import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
 import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomLeaveResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomSummaryResponse;
+import com.spark.backend_chat.room.enums.ChatRoomStatus;
+import com.spark.backend_chat.room.enums.ParticipantRole;
+import com.spark.backend_chat.room.repository.ChatRoomRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
-import java.util.Collections;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class ChatRoomService {
 
-    // TODO: ChatRoom Document/Repository 연동 후 구현 (#4)
+    private final ChatRoomRepository chatRoomRepository;
+    private final MongoTemplate mongoTemplate;
+
     public List<ChatRoomSummaryResponse> getChatRooms(UUID memberId) {
-        return Collections.emptyList();
+        String memberUuid = memberId.toString();
+
+        return chatRoomRepository
+                .findByParticipantsMemberUuidAndLastMessageAtNotNullOrderByLastMessageAtDesc(memberUuid)
+                .stream()
+                .filter((room) -> room.isActiveParticipant(memberUuid))
+                .map((room) -> toSummaryResponse(room, memberUuid))
+                .toList();
     }
 
-    // TODO: ChatRoom Document/Repository 연동 후 구현 (#4)
+    // 상품 서비스 실판매자 검증 연동 전까지 신규 생성 경로 비공개
     public ChatRoomCreateResponse createChatRoom(UUID memberId, ChatRoomCreateRequest request) {
         throw new BusinessException(ErrorCode.FEATURE_NOT_READY);
     }
 
-    // TODO: ChatRoom Document/Repository 연동 후 구현 (#4)
     public ChatRoomLeaveResponse leaveChatRoom(UUID chatRoomId, UUID memberId) {
-        throw new BusinessException(ErrorCode.FEATURE_NOT_READY);
+        String roomUuid = chatRoomId.toString();
+        String memberUuid = memberId.toString();
+
+        ChatRoom room = chatRoomRepository.findByRoomUuid(roomUuid)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+
+        ChatParticipant participant = room.findParticipant(memberUuid)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
+
+        // 이미 나간 경우 멱등 성공. 활성 참여자만 원자 갱신해 동시 퇴장 시 상대 left_at 보존
+        if (participant.getLeftAt() == null) {
+            Instant leftAt = Instant.now();
+            Query query = new Query(Criteria.where("room_uuid").is(roomUuid)
+                    .and("participants").elemMatch(
+                            Criteria.where("member_uuid").is(memberUuid).and("left_at").isNull()
+                    ));
+            Update update = new Update()
+                    .set("participants.$.left_at", leftAt)
+                    .set("updated_at", leftAt);
+
+            mongoTemplate.updateFirst(query, update, ChatRoom.class);
+            log.info("채팅방 나가기 완료. roomUuid={}, memberUuid={}", roomUuid, memberUuid);
+        }
+
+        return ChatRoomLeaveResponse.builder()
+                .chatRoomId(chatRoomId)
+                .left(true)
+                .build();
+    }
+
+    private ChatRoomCreateResponse createNewChatRoom(
+            String productUuid,
+            String buyerUuid,
+            String sellerUuid
+    ) {
+        Instant now = Instant.now();
+        ChatRoom room = ChatRoom.builder()
+                .roomUuid(UUID.randomUUID().toString())
+                .productUuid(productUuid)
+                .buyerUuid(buyerUuid)
+                .sellerUuid(sellerUuid)
+                .status(ChatRoomStatus.OPEN)
+                .participants(List.of(
+                        ChatParticipant.builder()
+                                .memberUuid(buyerUuid)
+                                .role(ParticipantRole.BUYER)
+                                .unreadCount(0)
+                                .build(),
+                        ChatParticipant.builder()
+                                .memberUuid(sellerUuid)
+                                .role(ParticipantRole.SELLER)
+                                .unreadCount(0)
+                                .build()
+                ))
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+
+        try {
+            ChatRoom saved = chatRoomRepository.save(room);
+            log.info(
+                    "채팅방 생성 완료. roomUuid={}, productUuid={}, buyerUuid={}",
+                    saved.getRoomUuid(),
+                    productUuid,
+                    buyerUuid
+            );
+            return toCreateResponse(saved);
+        } catch (DuplicateKeyException ex) {
+            // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환 (퇴장·판매자 일치 검증)
+            return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
+                    .map((existing) -> toCreateResponseIfReusable(existing, sellerUuid))
+                    .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
+        }
+    }
+
+    private ChatRoomCreateResponse toCreateResponseIfReusable(ChatRoom room, String sellerUuid) {
+        if (!room.isActiveParticipant(room.getBuyerUuid())) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
+        }
+        // 상품 서비스 연동 전에도, 저장된 판매자와 요청 sellerId 불일치는 거절
+        if (!room.getSellerUuid().equals(sellerUuid)) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        return toCreateResponse(room);
+    }
+
+    private ChatRoomCreateResponse toCreateResponse(ChatRoom room) {
+        return ChatRoomCreateResponse.builder()
+                .chatRoomId(UUID.fromString(room.getRoomUuid()))
+                .productId(UUID.fromString(room.getProductUuid()))
+                .sellerId(UUID.fromString(room.getSellerUuid()))
+                .buyerId(UUID.fromString(room.getBuyerUuid()))
+                .build();
+    }
+
+    private ChatRoomSummaryResponse toSummaryResponse(ChatRoom room, String memberUuid) {
+        String counterpartUuid = memberUuid.equals(room.getBuyerUuid())
+                ? room.getSellerUuid()
+                : room.getBuyerUuid();
+
+        return ChatRoomSummaryResponse.builder()
+                .chatRoomId(UUID.fromString(room.getRoomUuid()))
+                .productId(UUID.fromString(room.getProductUuid()))
+                .counterpartMemberId(UUID.fromString(counterpartUuid))
+                .lastMessagePreview(room.getLastMessagePreview())
+                .lastMessageAt(toLocalDateTime(room.getLastMessageAt()))
+                .build();
+    }
+
+    private LocalDateTime toLocalDateTime(Instant instant) {
+        if (instant == null) {
+            return null;
+        }
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 }

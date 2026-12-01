@@ -15,8 +15,8 @@ ReSpark(글로벌 완구 중고거래 플랫폼)의 **채팅 서비스**입니�
 - 메시지 번역
 - 채팅방 나가기 (soft delete)
 
-> 현재는 API 골격(stub) 단계이며, Document·CRUD는 DB 확정 후 구현한다.
-> 상세 요구사항은 `docs/feature-spec.md`를 따른다.
+> 채팅방 목록·나가기는 연동됨. 생성은 상품 판매자 검증 연동 전까지 stub.
+> 메시지 API도 stub 단계다. 상세는 `docs/feature-spec.md`를 따른다.
 
 ## 기술 스택
 
@@ -49,8 +49,8 @@ backend-chat
     ├── common/
     │   ├── config/SwaggerConfig.java
     │   └── error/
-    ├── room/          # 채팅방 API 골격
-    └── message/       # 메시지 API 골격
+    ├── room/          # 채팅방 (document, repository, CRUD)
+    └── message/       # 메시지 (document, repository, api 골격)
 ```
 
 
@@ -59,7 +59,7 @@ backend-chat
 ### 사전 준비
 
 - JDK 17
-- MongoDB (로컬 `localhost:27017`, 데이터베이스 `chat`)
+- MongoDB (로컬 `localhost:27017`, 데이터베이스 `respark_chat`)
 - `.env.example`을 참고해 로컬 `.env`를 구성한다
 
 ### 환경변수
@@ -67,8 +67,11 @@ backend-chat
 | 변수 | 설명 |
 | :--- | :--- |
 | `MONGODB_URI` | MongoDB 연결 URI |
+| `TEST_MONGODB_URI` | 테스트 전용 Mongo URI (미설정 시 `mongodb://localhost:27017/respark_chat_test`) |
 | `SPRING_PROFILES_ACTIVE` | Spring Profile |
 | `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). 운영은 `8085` |
+
+> `gradlew test`는 개발 DB(`respark_chat`)가 아닌 테스트 URI를 사용한다. CI/로컬에서 Mongo를 제공하거나 `TEST_MONGODB_URI`로 주입한다.
 
 ### 실행
 
