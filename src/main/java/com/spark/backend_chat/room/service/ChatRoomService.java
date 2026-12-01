@@ -50,13 +50,13 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
 
-        // TODO: 상품 서비스에서 실제 판매자 UUID 검증 후 불일치 시 거절 (#상품연동)
+        // TODO: 상품 서비스에서 실제 판매자 UUID 검증 후 신규 생성 거절 (#상품연동)
         String buyerUuid = memberId.toString();
         String sellerUuid = request.getSellerId().toString();
         String productUuid = request.getProductId().toString();
 
         return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                .map(this::toCreateResponseIfBuyerActive)
+                .map((room) -> toCreateResponseIfReusable(room, sellerUuid))
                 .orElseGet(() -> createNewChatRoom(productUuid, buyerUuid, sellerUuid));
     }
 
@@ -129,16 +129,20 @@ public class ChatRoomService {
             );
             return toCreateResponse(saved);
         } catch (DuplicateKeyException ex) {
-            // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환 (퇴장 여부 포함 검증)
+            // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환 (퇴장·판매자 일치 검증)
             return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                    .map(this::toCreateResponseIfBuyerActive)
+                    .map((existing) -> toCreateResponseIfReusable(existing, sellerUuid))
                     .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
         }
     }
 
-    private ChatRoomCreateResponse toCreateResponseIfBuyerActive(ChatRoom room) {
+    private ChatRoomCreateResponse toCreateResponseIfReusable(ChatRoom room, String sellerUuid) {
         if (!room.isActiveParticipant(room.getBuyerUuid())) {
             throw new BusinessException(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
+        }
+        // 상품 서비스 연동 전에도, 저장된 판매자와 요청 sellerId 불일치는 거절
+        if (!room.getSellerUuid().equals(sellerUuid)) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         return toCreateResponse(room);
     }

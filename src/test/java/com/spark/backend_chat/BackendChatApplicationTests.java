@@ -1,13 +1,11 @@
 package com.spark.backend_chat;
 
+import com.spark.backend_chat.support.MongoTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest(properties = {
-        "MONGODB_URI=mongodb://localhost:27017/respark_chat",
-        "SERVER_PORT=0"
-})
-class BackendChatApplicationTests {
+@SpringBootTest
+class BackendChatApplicationTests extends MongoTestSupport {
 
 	@Test
 	void contextLoads() {

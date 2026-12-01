@@ -32,7 +32,8 @@
 - 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환
 - 채팅방 생성: `productId + buyer(X-Member-UUID)` 기준 기존 방 재사용, 없으면 생성
   - 구매자가 영구 퇴장한 기존 방이면 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
-  - 상품 실제 판매자 검증은 상품 서비스 연동 후 반영 예정 (보류)
+  - 기존 방 재사용 시 요청 `sellerId`가 저장된 판매자와 다르면 `INVALID_REQUEST(400, 4002)`
+  - 상품 실제 판매자 검증(신규 생성)은 상품 서비스 연동 후 반영 예정 (보류)
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
 - 메시지 목록: 빈 배열
 - 메시지 전송 / 번역: `FEATURE_NOT_READY(501, 5100)`

@@ -7,6 +7,7 @@ import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
 import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
 import com.spark.backend_chat.room.repository.ChatRoomRepository;
 import com.spark.backend_chat.room.service.ChatRoomService;
+import com.spark.backend_chat.support.MongoTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,11 +23,8 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest(properties = {
-        "MONGODB_URI=mongodb://localhost:27017/respark_chat",
-        "SERVER_PORT=0"
-})
-class ChatRoomServiceReviewFixTest {
+@SpringBootTest
+class ChatRoomServiceReviewFixTest extends MongoTestSupport {
 
     @Autowired
     private ChatRoomService chatRoomService;
@@ -115,6 +113,24 @@ class ChatRoomServiceReviewFixTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting((ex) -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
+    }
+
+    @Test
+    void reuseWithDifferentSeller_returnsInvalidRequest() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        UUID otherSellerId = UUID.randomUUID();
+
+        chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(
+                buyerId,
+                createRequest(productId, otherSellerId)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
     }
 
     private ChatRoomCreateRequest createRequest(UUID productId, UUID sellerId) throws Exception {
