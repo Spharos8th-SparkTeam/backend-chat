@@ -45,19 +45,9 @@ public class ChatRoomService {
                 .toList();
     }
 
+    // 상품 서비스 실판매자 검증 연동 전까지 신규 생성 경로 비공개
     public ChatRoomCreateResponse createChatRoom(UUID memberId, ChatRoomCreateRequest request) {
-        if (memberId.equals(request.getSellerId())) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        }
-
-        // TODO: 상품 서비스에서 실제 판매자 UUID 검증 후 신규 생성 거절 (#상품연동)
-        String buyerUuid = memberId.toString();
-        String sellerUuid = request.getSellerId().toString();
-        String productUuid = request.getProductId().toString();
-
-        return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                .map((room) -> toCreateResponseIfReusable(room, sellerUuid))
-                .orElseGet(() -> createNewChatRoom(productUuid, buyerUuid, sellerUuid));
+        throw new BusinessException(ErrorCode.FEATURE_NOT_READY);
     }
 
     public ChatRoomLeaveResponse leaveChatRoom(UUID chatRoomId, UUID memberId) {

@@ -3,7 +3,7 @@
 > 회원 식별은 Gateway 연동 전 `X-Member-UUID` 헤더로 받는다.
 > JWT 검증은 Gateway 책임이며 본 서비스에 Security/JWT를 두지 않는다.
 > 공식 API 시트에는 채팅 구분의 req/res가 아직 없다. 아래 URI는 기능명세서(No.23~25)와 Gateway 경로(`/api/v1/chats/**`)에 맞춘 **잠정 정의**다.
-> 채팅방 API(목록/생성/나가기)는 Mongo Document·Repository 연동 완료. 메시지 API는 아직 stub이다.
+> 채팅방 목록·나가기는 연동 완료. 생성은 상품 판매자 검증 연동 전까지 stub. 메시지 API도 stub이다.
 
 | 요구사항 이름 | HTTP 메소드 | Version | URI | req | res | 비고 |
 |---|---|---|---|---|---|---|
@@ -20,7 +20,7 @@
 
 | 연동 | Method | Path | 비고 |
 |---|---|---|---|
-| ✅ 가능 | POST | `/api/v1/chats` | 방 생성. body: `productId`, `sellerId`. 같은 product+buyer면 기존 방 반환 |
+| ❌ 개발중 | POST | `/api/v1/chats` | stub: `FEATURE_NOT_READY(501, 5100)` — 상품 실판매자 검증 연동 후 오픈 |
 | ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. 응답은 UUID·미리보기만 (닉네임/상품정보는 타 서비스) |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
 | ❌ 아직 | GET | `/api/v1/chats/{chatRoomId}/messages` | stub: 빈 배열 |
@@ -30,10 +30,8 @@
 ## stub / 구현 동작
 
 - 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환
-- 채팅방 생성: `productId + buyer(X-Member-UUID)` 기준 기존 방 재사용, 없으면 생성
-  - 구매자가 영구 퇴장한 기존 방이면 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
-  - 기존 방 재사용 시 요청 `sellerId`가 저장된 판매자와 다르면 `INVALID_REQUEST(400, 4002)`
-  - 상품 실제 판매자 검증(신규 생성)은 상품 서비스 연동 후 반영 예정 (보류)
+- 채팅방 생성: `FEATURE_NOT_READY(501, 5100)` (상품 서비스 실판매자 검증 연동 전 비공개)
+  - 내부 생성/재사용 로직(퇴장·seller 불일치 거절 등)은 유지. 연동 후 공개 예정
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
 - 메시지 목록: 빈 배열
 - 메시지 전송 / 번역: `FEATURE_NOT_READY(501, 5100)`
@@ -44,8 +42,9 @@
 |---|---|
 | 환경 설정 | 완료 |
 | 기능·API 문서 반영 | 완료 |
-| API 골격 / stub | 메시지 API stub 유지 |
+| API 골격 / stub | 생성·메시지 stub |
 | MongoDB Document | 완료 |
-| 채팅방 CRUD | 완료 |
+| 채팅방 목록·나가기 | 완료 |
+| 채팅방 생성 | 개발중 (상품 판매자 검증 연동 후) |
 | 메시지 CRUD | 다음 단계 |
 | 실시간(WebSocket)·번역·미디어 | 이후 단계 |

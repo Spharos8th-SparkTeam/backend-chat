@@ -2,9 +2,11 @@ package com.spark.backend_chat.room;
 
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
 import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
-import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
+import com.spark.backend_chat.room.enums.ChatRoomStatus;
+import com.spark.backend_chat.room.enums.ParticipantRole;
 import com.spark.backend_chat.room.repository.ChatRoomRepository;
 import com.spark.backend_chat.room.service.ChatRoomService;
 import com.spark.backend_chat.support.MongoTestSupport;
@@ -14,6 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.lang.reflect.Field;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -46,16 +50,26 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     }
 
     @Test
-    void concurrentLeave_keepsBothLeftAt() throws Exception {
+    void createChatRoom_isFeatureNotReady() throws Exception {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
 
-        ChatRoomCreateResponse created = chatRoomService.createChatRoom(
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(
                 buyerId,
                 createRequest(productId, sellerId)
-        );
-        roomId = created.getChatRoomId();
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.FEATURE_NOT_READY);
+    }
+
+    @Test
+    void concurrentLeave_keepsBothLeftAt() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoom(buyerId, sellerId, productId);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
@@ -93,44 +107,32 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
                 .isNotNull();
     }
 
-    @Test
-    void createAfterBuyerLeft_returnsConflict() throws Exception {
-        buyerId = UUID.randomUUID();
-        sellerId = UUID.randomUUID();
-        productId = UUID.randomUUID();
-
-        ChatRoomCreateResponse created = chatRoomService.createChatRoom(
-                buyerId,
-                createRequest(productId, sellerId)
-        );
-        roomId = created.getChatRoomId();
-        chatRoomService.leaveChatRoom(roomId, buyerId);
-
-        assertThatThrownBy(() -> chatRoomService.createChatRoom(
-                buyerId,
-                createRequest(productId, sellerId)
-        ))
-                .isInstanceOf(BusinessException.class)
-                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
-    }
-
-    @Test
-    void reuseWithDifferentSeller_returnsInvalidRequest() throws Exception {
-        buyerId = UUID.randomUUID();
-        sellerId = UUID.randomUUID();
-        productId = UUID.randomUUID();
-        UUID otherSellerId = UUID.randomUUID();
-
-        chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
-
-        assertThatThrownBy(() -> chatRoomService.createChatRoom(
-                buyerId,
-                createRequest(productId, otherSellerId)
-        ))
-                .isInstanceOf(BusinessException.class)
-                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.INVALID_REQUEST);
+    private UUID seedOpenRoom(UUID buyerId, UUID sellerId, UUID productId) {
+        Instant now = Instant.now();
+        UUID roomUuid = UUID.randomUUID();
+        ChatRoom room = ChatRoom.builder()
+                .roomUuid(roomUuid.toString())
+                .productUuid(productId.toString())
+                .buyerUuid(buyerId.toString())
+                .sellerUuid(sellerId.toString())
+                .status(ChatRoomStatus.OPEN)
+                .participants(List.of(
+                        ChatParticipant.builder()
+                                .memberUuid(buyerId.toString())
+                                .role(ParticipantRole.BUYER)
+                                .unreadCount(0)
+                                .build(),
+                        ChatParticipant.builder()
+                                .memberUuid(sellerId.toString())
+                                .role(ParticipantRole.SELLER)
+                                .unreadCount(0)
+                                .build()
+                ))
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        chatRoomRepository.save(room);
+        return roomUuid;
     }
 
     private ChatRoomCreateRequest createRequest(UUID productId, UUID sellerId) throws Exception {

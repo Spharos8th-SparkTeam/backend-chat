@@ -15,8 +15,8 @@ ReSpark(글로벌 완구 중고거래 플랫폼)의 **채팅 서비스**입니�
 - 메시지 번역
 - 채팅방 나가기 (soft delete)
 
-> 채팅방 Document·CRUD는 연동됨. 메시지 API는 stub 단계다.
-> 상세 요구사항은 `docs/feature-spec.md`를 따른다.
+> 채팅방 목록·나가기는 연동됨. 생성은 상품 판매자 검증 연동 전까지 stub.
+> 메시지 API도 stub 단계다. 상세는 `docs/feature-spec.md`를 따른다.
 
 ## 기술 스택
 
