@@ -6,16 +6,16 @@
 //   mongosh < docs/mongo-schema.js
 //   또는 mongosh 에서 load("docs/mongo-schema.js")
 
-const db = db.getSiblingDB("respark_chat");
+const chatDb = db.getSiblingDB("respark_chat");
 
 // -----------------------------------------------------
 // chat_room
 // - 상품당 구매자-판매자 1:1
 // - last_message_at 이 null 이면 목록 미노출 (첫 메시지 전)
 // - 나가기는 participants[].left_at (영구 soft leave)
-// - 1초 5회 초과 시 participants[].send_locked_until 로 10초 제한
+// - 1초마다 5회 연속 전송 시(5번째 전송 직후) send_locked_until 로 10초간 후속 전송 제한
 // -----------------------------------------------------
-db.createCollection("chat_room", {
+chatDb.createCollection("chat_room", {
   validator: {
     $jsonSchema: {
       bsonType: "object",
@@ -100,20 +100,20 @@ db.createCollection("chat_room", {
   validationLevel: "strict",
 });
 
-db.chat_room.createIndex({ room_uuid: 1 }, { unique: true, name: "uk_room_uuid" });
-db.chat_room.createIndex(
+chatDb.chat_room.createIndex({ room_uuid: 1 }, { unique: true, name: "uk_room_uuid" });
+chatDb.chat_room.createIndex(
   { product_uuid: 1, buyer_uuid: 1 },
   { unique: true, name: "uk_room_product_buyer" },
 );
-db.chat_room.createIndex(
+chatDb.chat_room.createIndex(
   { "participants.member_uuid": 1, last_message_at: -1 },
   { name: "ix_participant_member_last_message" },
 );
-db.chat_room.createIndex(
+chatDb.chat_room.createIndex(
   { seller_uuid: 1, last_message_at: -1 },
   { name: "ix_room_seller_last_message" },
 );
-db.chat_room.createIndex(
+chatDb.chat_room.createIndex(
   { buyer_uuid: 1, last_message_at: -1 },
   { name: "ix_room_buyer_last_message" },
 );
@@ -122,8 +122,9 @@ db.chat_room.createIndex(
 // messages
 // - 본문·미디어·시스템 메시지·번역 캐시
 // - media.purge_at: 첨부 최대 3개월 보관 정책용
+// - purchase_uuid: 구매 신청 카드와 구매 서비스 거래 식별 연결
 // -----------------------------------------------------
-db.createCollection("messages", {
+chatDb.createCollection("messages", {
   validator: {
     $jsonSchema: {
       bsonType: "object",
@@ -169,11 +170,11 @@ db.createCollection("messages", {
             null,
           ],
         },
-        // 구매 서비스 거래 UUID (시스템 메시지 카드 식별)
         purchase_uuid: {
           bsonType: ["string", "null"],
           minLength: 36,
           maxLength: 36,
+          description: "구매 서비스 거래 UUID. PURCHASE_* / PAYMENT_REQUEST 카드 식별용",
         },
         body: {
           bsonType: ["string", "null"],
@@ -188,7 +189,7 @@ db.createCollection("messages", {
               object_key: { bsonType: "string" },
               file_type: { enum: ["IMAGE", "VIDEO"] },
               file_ext: { enum: ["png", "jpg", "jpeg", "mp4", "mov"] },
-              file_size: { bsonType: "long", minimum: NumberLong(1) },
+              file_size: { bsonType: "long", minimum: 1 },
               sort_order: { bsonType: "int", minimum: 0, maximum: 9 },
               purge_at: { bsonType: ["date", "null"] },
             },
@@ -219,8 +220,9 @@ db.createCollection("messages", {
   validationLevel: "strict",
 });
 
-db.messages.createIndex({ message_uuid: 1 }, { unique: true, name: "uk_message_uuid" });
-db.messages.createIndex({ room_uuid: 1, created_at: 1 }, { name: "ix_room_time" });
-db.messages.createIndex({ "media.purge_at": 1 }, { name: "ix_media_purge" });
+chatDb.messages.createIndex({ message_uuid: 1 }, { unique: true, name: "uk_message_uuid" });
+chatDb.messages.createIndex({ room_uuid: 1, created_at: 1 }, { name: "ix_room_time" });
+chatDb.messages.createIndex({ "media.purge_at": 1 }, { name: "ix_media_purge" });
+chatDb.messages.createIndex({ purchase_uuid: 1 }, { name: "ix_purchase_uuid", sparse: true });
 
 print("respark_chat schema applied: chat_room, messages");
