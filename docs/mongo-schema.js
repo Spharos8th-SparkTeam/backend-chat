@@ -169,6 +169,12 @@ db.createCollection("messages", {
             null,
           ],
         },
+        // 구매 서비스 거래 UUID (시스템 메시지 카드 식별)
+        purchase_uuid: {
+          bsonType: ["string", "null"],
+          minLength: 36,
+          maxLength: 36,
+        },
         body: {
           bsonType: ["string", "null"],
         },

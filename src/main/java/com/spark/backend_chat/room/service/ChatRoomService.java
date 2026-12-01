@@ -14,6 +14,10 @@ import com.spark.backend_chat.room.repository.ChatRoomRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -28,6 +32,7 @@ import java.util.UUID;
 public class ChatRoomService {
 
     private final ChatRoomRepository chatRoomRepository;
+    private final MongoTemplate mongoTemplate;
 
     public List<ChatRoomSummaryResponse> getChatRooms(UUID memberId) {
         String memberUuid = memberId.toString();
@@ -45,12 +50,13 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
 
+        // TODO: 상품 서비스에서 실제 판매자 UUID 검증 후 불일치 시 거절 (#상품연동)
         String buyerUuid = memberId.toString();
         String sellerUuid = request.getSellerId().toString();
         String productUuid = request.getProductId().toString();
 
         return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                .map(this::toCreateResponse)
+                .map(this::toCreateResponseIfBuyerActive)
                 .orElseGet(() -> createNewChatRoom(productUuid, buyerUuid, sellerUuid));
     }
 
@@ -64,9 +70,18 @@ public class ChatRoomService {
         ChatParticipant participant = room.findParticipant(memberUuid)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
 
+        // 이미 나간 경우 멱등 성공. 활성 참여자만 원자 갱신해 동시 퇴장 시 상대 left_at 보존
         if (participant.getLeftAt() == null) {
-            room.markParticipantLeft(memberUuid, Instant.now());
-            chatRoomRepository.save(room);
+            Instant leftAt = Instant.now();
+            Query query = new Query(Criteria.where("room_uuid").is(roomUuid)
+                    .and("participants").elemMatch(
+                            Criteria.where("member_uuid").is(memberUuid).and("left_at").isNull()
+                    ));
+            Update update = new Update()
+                    .set("participants.$.left_at", leftAt)
+                    .set("updated_at", leftAt);
+
+            mongoTemplate.updateFirst(query, update, ChatRoom.class);
             log.info("채팅방 나가기 완료. roomUuid={}, memberUuid={}", roomUuid, memberUuid);
         }
 
@@ -114,11 +129,18 @@ public class ChatRoomService {
             );
             return toCreateResponse(saved);
         } catch (DuplicateKeyException ex) {
-            // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환
+            // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환 (퇴장 여부 포함 검증)
             return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                    .map(this::toCreateResponse)
+                    .map(this::toCreateResponseIfBuyerActive)
                     .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
         }
+    }
+
+    private ChatRoomCreateResponse toCreateResponseIfBuyerActive(ChatRoom room) {
+        if (!room.isActiveParticipant(room.getBuyerUuid())) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
+        }
+        return toCreateResponse(room);
     }
 
     private ChatRoomCreateResponse toCreateResponse(ChatRoom room) {
