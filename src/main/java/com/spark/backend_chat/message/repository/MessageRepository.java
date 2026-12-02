@@ -13,4 +13,6 @@ public interface MessageRepository extends MongoRepository<ChatMessage, String> 
     List<ChatMessage> findByRoomUuidOrderByCreatedAtAsc(String roomUuid);
 
     List<ChatMessage> findByPurchaseUuid(String purchaseUuid);
+
+    void deleteByRoomUuid(String roomUuid);
 }

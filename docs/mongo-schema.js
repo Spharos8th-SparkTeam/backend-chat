@@ -13,7 +13,8 @@ const chatDb = db.getSiblingDB("respark_chat");
 // - 상품당 구매자-판매자 1:1
 // - last_message_at 이 null 이면 목록 미노출 (첫 메시지 전)
 // - 나가기는 participants[].left_at (영구 soft leave)
-// - 1초마다 5회 연속 전송 시(5번째 전송 직후) send_locked_until 로 10초간 후속 전송 제한
+// - 같은 발신자의 최근 1초 전송이 5건이 되는 순간 send_locked_until 로 10초간 후속 전송을 막는다
+// - recent_send_at 추가와 잠금은 방 문서 한 번 갱신으로 원자 처리한다. 1초가 지나도 잠금 시각까지 막는다
 // -----------------------------------------------------
 chatDb.createCollection("chat_room", {
   validator: {
@@ -86,7 +87,12 @@ chatDb.createCollection("chat_room", {
               },
               send_locked_until: {
                 bsonType: ["date", "null"],
-                description: "레이트리밋 해제 시각",
+                description: "레이트리밋 해제 시각. 1초가 지나도 이 시각 전에는 전송 불가",
+              },
+              recent_send_at: {
+                bsonType: "array",
+                items: { bsonType: "date" },
+                description: "발신자의 최근 전송 시각. 슬라이딩 1초 5회 판정",
               },
             },
           },
@@ -184,12 +190,16 @@ chatDb.createCollection("messages", {
           maxItems: 10,
           items: {
             bsonType: "object",
-            required: ["object_key", "file_type", "file_ext", "file_size", "sort_order"],
+            required: ["object_key", "file_type", "file_ext", "sort_order"],
             properties: {
               object_key: { bsonType: "string" },
               file_type: { enum: ["IMAGE", "VIDEO"] },
               file_ext: { enum: ["png", "jpg", "jpeg", "mp4", "mov"] },
-              file_size: { bsonType: "long", minimum: 1 },
+              file_size: {
+                bsonType: ["long", "null"],
+                minimum: 1,
+                description: "바이트 수. null 또는 생략은 업로드 연동 전 미확인. 1은 실제 1바이트",
+              },
               sort_order: { bsonType: "int", minimum: 0, maximum: 9 },
               purge_at: { bsonType: ["date", "null"] },
             },
