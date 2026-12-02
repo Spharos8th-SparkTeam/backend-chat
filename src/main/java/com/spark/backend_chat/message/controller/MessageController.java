@@ -4,6 +4,7 @@ import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
+import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
 import com.spark.backend_chat.message.dto.response.MessageResponse;
 import com.spark.backend_chat.message.dto.response.MessageTranslateResponse;
 import com.spark.backend_chat.message.service.MessageService;
@@ -50,6 +51,17 @@ public class MessageController {
     ) {
         validateMemberId(memberId);
         return ResponseEntity.ok(messageService.sendMessage(chatRoomId, memberId, request));
+    }
+
+    @Operation(summary = "시스템 메시지 생성")
+    @PostMapping("/{chatRoomId}/system-messages")
+    public ResponseEntity<MessageResponse> createSystemMessage(
+            @PathVariable UUID chatRoomId,
+            @RequestHeader("X-Member-UUID") UUID memberId,
+            @Valid @RequestBody SystemMessageCreateRequest request
+    ) {
+        validateMemberId(memberId);
+        return ResponseEntity.ok(messageService.createSystemMessage(chatRoomId, memberId, request));
     }
 
     @Operation(summary = "메시지 번역")

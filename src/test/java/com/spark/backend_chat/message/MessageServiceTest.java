@@ -4,6 +4,9 @@ import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
+import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
+import com.spark.backend_chat.message.enums.SystemCode;
+import com.spark.backend_chat.message.enums.WarningCode;
 import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.message.service.MessageService;
 import com.spark.backend_chat.support.MongoTestSupport;
@@ -80,8 +83,11 @@ class MessageServiceTest extends MongoTestSupport {
         assertThat(chatRoomService.getChatRooms(sellerId))
                 .hasSize(1)
                 .first()
-                .extracting((room) -> room.getLastMessagePreview())
-                .isEqualTo("안녕하세요");
+                .satisfies((room) -> {
+                    assertThat(room.getLastMessagePreview()).isEqualTo("안녕하세요");
+                    assertThat(room.getUnreadCount()).isEqualTo(1);
+                });
+        assertThat(chatRoomService.getChatRooms(buyerId).get(0).getUnreadCount()).isZero();
         assertThatThrownBy(() -> messageService.getMessages(roomId, UUID.randomUUID()))
                 .isInstanceOf(BusinessException.class)
                 .extracting((ex) -> ((BusinessException) ex).getErrorCode())
@@ -220,6 +226,61 @@ class MessageServiceTest extends MongoTestSupport {
         assertThat(media.get("file_size")).isNull();
     }
 
+    @Test
+    void markRead_clearsOnlyRequesterUnread() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        messageService.sendMessage(roomId, buyerId, request("읽음 전", List.of()));
+        ChatRoom beforeRead = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        beforeRead.findParticipant(buyerId.toString()).orElseThrow().setUnreadCount(3);
+        chatRoomRepository.save(beforeRead);
+
+        assertThat(chatRoomService.markRead(roomId, sellerId).getUnreadCount()).isZero();
+
+        ChatRoom afterRead = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        assertThat(afterRead.findParticipant(sellerId.toString()).orElseThrow().getUnreadCount()).isZero();
+        assertThat(afterRead.findParticipant(buyerId.toString()).orElseThrow().getUnreadCount()).isEqualTo(3);
+    }
+
+    @Test
+    void createSystemMessage_storesPurchaseCardAndUnread() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        UUID purchaseId = UUID.randomUUID();
+
+        var created = messageService.createSystemMessage(
+                roomId,
+                buyerId,
+                systemRequest(SystemCode.PURCHASE_REQUEST, purchaseId, null)
+        );
+
+        assertThat(created.getSystemCode()).isEqualTo(SystemCode.PURCHASE_REQUEST);
+        assertThat(created.getPurchaseId()).isEqualTo(purchaseId);
+        assertThat(created.getSenderId()).isNull();
+        assertThat(messageService.getMessages(roomId, sellerId)).hasSize(1);
+        assertThat(chatRoomService.getChatRooms(sellerId).get(0).getUnreadCount()).isEqualTo(1);
+    }
+
+    @Test
+    void externalPaymentText_appendsWarningMessage() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+
+        messageService.sendMessage(roomId, buyerId, request("카카오페이로 보내주세요", List.of()));
+
+        var messages = messageService.getMessages(roomId, sellerId);
+        assertThat(messages).hasSize(2);
+        assertThat(messages.get(1).getWarningCode()).isEqualTo(WarningCode.EXTERNAL_PAYMENT);
+        assertThat(messages.get(1).getSystemCode()).isEqualTo(SystemCode.EXTERNAL_PAYMENT_WARNING);
+        assertThat(chatRoomService.getChatRooms(sellerId).get(0).getUnreadCount()).isEqualTo(2);
+    }
+
     private ChatRoom saveRoom(UUID buyerId, UUID sellerId) {
         Instant now = Instant.now();
         ChatRoom room = ChatRoom.builder()
@@ -256,6 +317,18 @@ class MessageServiceTest extends MongoTestSupport {
                 now.minusMillis(100)
         ));
         chatRoomRepository.save(room);
+    }
+
+    private SystemMessageCreateRequest systemRequest(
+            SystemCode systemCode,
+            UUID purchaseId,
+            String content
+    ) throws Exception {
+        SystemMessageCreateRequest request = new SystemMessageCreateRequest();
+        setField(request, "systemCode", systemCode);
+        setField(request, "purchaseId", purchaseId);
+        setField(request, "content", content);
+        return request;
     }
 
     private MessageSendRequest request(String content, List<String> mediaKeys) throws Exception {

@@ -6,11 +6,15 @@ import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.document.MessageMedia;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
+import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
 import com.spark.backend_chat.message.dto.response.MessageResponse;
 import com.spark.backend_chat.message.dto.response.MessageTranslateResponse;
 import com.spark.backend_chat.message.enums.MediaFileType;
 import com.spark.backend_chat.message.enums.MessageType;
 import com.spark.backend_chat.message.enums.SenderRole;
+import com.spark.backend_chat.message.enums.SystemCode;
+import com.spark.backend_chat.message.enums.WarningCode;
+import com.spark.backend_chat.message.support.ChatWarningDetector;
 import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
@@ -103,7 +107,49 @@ public class MessageService {
             );
             throw ex;
         }
+        appendWarningIfNeeded(room.getRoomUuid(), memberUuid, body, now);
         log.info("메시지 전송. roomUuid={}, messageUuid={}", room.getRoomUuid(), saved.getMessageUuid());
+        return toResponse(saved);
+    }
+
+    public MessageResponse createSystemMessage(
+            UUID chatRoomId,
+            UUID memberId,
+            SystemMessageCreateRequest request
+    ) {
+        ChatRoom room = requireActiveRoom(chatRoomId, memberId);
+        if (!isPurchaseSystemCode(request.getSystemCode())) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
+        String memberUuid = memberId.toString();
+        Instant now = Instant.now();
+        String body = systemBody(request.getSystemCode(), request.getContent());
+        ChatMessage message = ChatMessage.builder()
+                .messageUuid(UUID.randomUUID().toString())
+                .roomUuid(room.getRoomUuid())
+                .senderRole(SenderRole.SYSTEM)
+                .messageType(MessageType.SYSTEM)
+                .systemCode(request.getSystemCode())
+                .purchaseUuid(request.getPurchaseId().toString())
+                .body(body)
+                .createdAt(now)
+                .build();
+
+        ChatMessage saved = messageRepository.save(message);
+        try {
+            incrementOtherUnread(room.getRoomUuid(), memberUuid);
+            updatePreviewIfNewer(room.getRoomUuid(), now, preview(body, List.of()));
+        } catch (RuntimeException ex) {
+            messageRepository.delete(saved);
+            throw ex;
+        }
+        log.info(
+                "시스템 메시지 생성. roomUuid={}, systemCode={}, purchaseUuid={}",
+                room.getRoomUuid(),
+                request.getSystemCode(),
+                request.getPurchaseId()
+        );
         return toResponse(saved);
     }
 
@@ -348,6 +394,64 @@ public class MessageService {
         return video ? MessageType.VIDEO : MessageType.IMAGE;
     }
 
+    private void appendWarningIfNeeded(String roomUuid, String senderUuid, String body, Instant sentAt) {
+        WarningCode warningCode = ChatWarningDetector.detect(body);
+        if (warningCode == null) {
+            return;
+        }
+        Instant warningAt = sentAt.plusMillis(1);
+        String warningBody = warningBody(warningCode);
+        ChatMessage warning = ChatMessage.builder()
+                .messageUuid(UUID.randomUUID().toString())
+                .roomUuid(roomUuid)
+                .senderRole(SenderRole.SYSTEM)
+                .messageType(MessageType.SYSTEM)
+                .systemCode(warningSystemCode(warningCode))
+                .warningCode(warningCode)
+                .body(warningBody)
+                .createdAt(warningAt)
+                .build();
+        try {
+            messageRepository.save(warning);
+            incrementOtherUnread(roomUuid, senderUuid);
+            updatePreviewIfNewer(roomUuid, warningAt, warningBody);
+        } catch (RuntimeException ex) {
+            log.error("경고 메시지 저장 실패. roomUuid={}, warningCode={}", roomUuid, warningCode, ex);
+        }
+    }
+
+    private boolean isPurchaseSystemCode(SystemCode systemCode) {
+        return systemCode == SystemCode.PURCHASE_REQUEST
+                || systemCode == SystemCode.PAYMENT_REQUEST
+                || systemCode == SystemCode.PURCHASE_REJECTED;
+    }
+
+    private String systemBody(SystemCode systemCode, String content) {
+        if (content != null && !content.isBlank()) {
+            return content.trim();
+        }
+        return switch (systemCode) {
+            case PURCHASE_REQUEST -> "구매를 신청합니다. 수락해 주세요.";
+            case PAYMENT_REQUEST -> "판매자가 구매를 승인했어요. 결제를 진행해 주세요.";
+            case PURCHASE_REJECTED -> "판매자가 구매 신청을 거절했습니다. 상품은 판매중으로 유지됩니다.";
+            default -> throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        };
+    }
+
+    private SystemCode warningSystemCode(WarningCode warningCode) {
+        if (warningCode == WarningCode.PERSONAL_INFO) {
+            return SystemCode.PERSONAL_INFO_WARNING;
+        }
+        return SystemCode.EXTERNAL_PAYMENT_WARNING;
+    }
+
+    private String warningBody(WarningCode warningCode) {
+        if (warningCode == WarningCode.PERSONAL_INFO) {
+            return "개인정보 전송이 감지되었습니다. 개인정보 공유에 유의해 주세요.";
+        }
+        return "외부 결제가 감지되었습니다. 플랫폼 내 결제를 이용해 주세요.";
+    }
+
     private String preview(String body, List<MessageMedia> media) {
         if (body != null) {
             return body.length() <= PREVIEW_MAX_LENGTH ? body : body.substring(0, PREVIEW_MAX_LENGTH);
@@ -366,6 +470,9 @@ public class MessageService {
                 .senderId(message.getSenderUuid() == null ? null : UUID.fromString(message.getSenderUuid()))
                 .content(message.getBody())
                 .mediaKeys(mediaKeys)
+                .systemCode(message.getSystemCode())
+                .warningCode(message.getWarningCode())
+                .purchaseId(message.getPurchaseUuid() == null ? null : UUID.fromString(message.getPurchaseUuid()))
                 .createdAt(LocalDateTime.ofInstant(message.getCreatedAt(), ZoneOffset.UTC))
                 .build();
     }

@@ -7,6 +7,7 @@ import com.spark.backend_chat.room.document.ChatRoom;
 import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
 import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomLeaveResponse;
+import com.spark.backend_chat.room.dto.response.ChatRoomReadResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomSummaryResponse;
 import com.spark.backend_chat.room.enums.ChatRoomStatus;
 import com.spark.backend_chat.room.enums.ParticipantRole;
@@ -157,7 +158,40 @@ public class ChatRoomService {
                 .counterpartMemberId(UUID.fromString(counterpartUuid))
                 .lastMessagePreview(room.getLastMessagePreview())
                 .lastMessageAt(toLocalDateTime(room.getLastMessageAt()))
+                .unreadCount(unreadCountOf(room, memberUuid))
                 .build();
+    }
+
+    public ChatRoomReadResponse markRead(UUID chatRoomId, UUID memberId) {
+        String roomUuid = chatRoomId.toString();
+        String memberUuid = memberId.toString();
+
+        ChatRoom room = chatRoomRepository.findByRoomUuid(roomUuid)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+        if (!room.isActiveParticipant(memberUuid)) {
+            throw new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER);
+        }
+
+        Instant readAt = Instant.now();
+        Query query = new Query(Criteria.where("room_uuid").is(roomUuid)
+                .and("participants").elemMatch(
+                        Criteria.where("member_uuid").is(memberUuid).and("left_at").isNull()
+                ));
+        Update update = new Update()
+                .set("participants.$.unread_count", 0)
+                .set("updated_at", readAt);
+        mongoTemplate.updateFirst(query, update, ChatRoom.class);
+
+        return ChatRoomReadResponse.builder()
+                .chatRoomId(chatRoomId)
+                .unreadCount(0)
+                .build();
+    }
+
+    private int unreadCountOf(ChatRoom room, String memberUuid) {
+        return room.findParticipant(memberUuid)
+                .map(ChatParticipant::getUnreadCount)
+                .orElse(0);
     }
 
     private LocalDateTime toLocalDateTime(Instant instant) {
