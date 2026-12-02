@@ -23,8 +23,8 @@
 | ❌ 개발중 | POST | `/api/v1/chats` | stub: `FEATURE_NOT_READY(501, 5100)` — 상품 실판매자 검증 연동 후 오픈 |
 | ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. 응답은 UUID·미리보기만 (닉네임/상품정보는 타 서비스) |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
-| ❌ 아직 | GET | `/api/v1/chats/{chatRoomId}/messages` | stub: 빈 배열 |
-| ❌ 아직 | POST | `/api/v1/chats/{chatRoomId}/messages` | stub: `FEATURE_NOT_READY(501, 5100)` |
+| ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}/messages` | 참여자만. 채팅 Mongo `messages` |
+| ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys. 1초 5회째 전송 후 10초 제한 |
 | ❌ 아직 | POST | `/api/v1/chats/messages/{messageId}/translate` | stub: `FEATURE_NOT_READY(501, 5100)` |
 
 ## stub / 구현 동작
@@ -33,8 +33,9 @@
 - 채팅방 생성: `FEATURE_NOT_READY(501, 5100)` (상품 서비스 실판매자 검증 연동 전 비공개)
   - 내부 생성/재사용 로직(퇴장·seller 불일치 거절 등)은 유지. 연동 후 공개 예정
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
-- 메시지 목록: 빈 배열
-- 메시지 전송 / 번역: `FEATURE_NOT_READY(501, 5100)`
+- 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
+- 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`
+- 메시지 번역: `FEATURE_NOT_READY(501, 5100)`
 
 ## 진행 상태
 
@@ -42,9 +43,10 @@
 |---|---|
 | 환경 설정 | 완료 |
 | 기능·API 문서 반영 | 완료 |
-| API 골격 / stub | 생성·메시지 stub |
+| API 골격 / stub | 생성·번역 stub |
 | MongoDB Document | 완료 |
 | 채팅방 목록·나가기 | 완료 |
 | 채팅방 생성 | 개발중 (상품 판매자 검증 연동 후) |
-| 메시지 CRUD | 다음 단계 |
+| 메시지 조회·전송 | 완료 |
+| 메시지 번역 | 번역 제공자 확정 후 |
 | 실시간(WebSocket)·번역·미디어 | 이후 단계 |
