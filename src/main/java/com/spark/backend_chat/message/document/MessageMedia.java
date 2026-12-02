@@ -26,7 +26,8 @@ public class MessageMedia {
     @Field("file_ext")
     private String fileExt;
 
-    @Field("file_size")
+    // null 은 용량 미확인이다. 1 은 실제 1바이트로만 저장한다.
+    @Field(value = "file_size", write = Field.Write.ALWAYS)
     private Long fileSize;
 
     @Field("sort_order")

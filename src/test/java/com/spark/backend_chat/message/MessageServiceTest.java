@@ -2,9 +2,11 @@ package com.spark.backend_chat.message;
 
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.message.service.MessageService;
+import com.spark.backend_chat.support.MongoTestSupport;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
 import com.spark.backend_chat.room.enums.ChatRoomStatus;
@@ -13,22 +15,28 @@ import com.spark.backend_chat.room.repository.ChatRoomRepository;
 import com.spark.backend_chat.room.service.ChatRoomService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest(properties = {
-        "MONGODB_URI=mongodb://localhost:27017/respark_chat",
-        "SERVER_PORT=0"
-})
-class MessageServiceTest {
+@SpringBootTest
+class MessageServiceTest extends MongoTestSupport {
 
     @Autowired
     private MessageService messageService;
@@ -41,6 +49,9 @@ class MessageServiceTest {
 
     @Autowired
     private MessageRepository messageRepository;
+
+    @Autowired
+    private MongoTemplate mongoTemplate;
 
     private String roomUuid;
 
@@ -94,6 +105,121 @@ class MessageServiceTest {
                 .isEqualTo(ErrorCode.MESSAGE_SEND_LOCKED);
     }
 
+    @Test
+    void concurrentFifthSend_allowsOnlyOne() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        rememberFourRecentSends(buyerId);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(2);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger locked = new AtomicInteger();
+        List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
+
+        for (int i = 0; i < 2; i++) {
+            int index = i;
+            pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    messageService.sendMessage(roomId, buyerId, request("parallel" + index, List.of()));
+                    success.incrementAndGet();
+                } catch (BusinessException ex) {
+                    if (ex.getErrorCode() == ErrorCode.MESSAGE_SEND_LOCKED) {
+                        locked.incrementAndGet();
+                    } else {
+                        errors.add(ex);
+                    }
+                } catch (RuntimeException ex) {
+                    errors.add(ex);
+                } finally {
+                    done.countDown();
+                }
+                return null;
+            });
+        }
+
+        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+        start.countDown();
+        assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
+        pool.shutdown();
+
+        assertThat(errors).isEmpty();
+        assertThat(success).hasValue(1);
+        assertThat(locked).hasValue(1);
+        assertThat(messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid)).hasSize(1);
+    }
+
+    @Test
+    void lockRemainsAfterOneSecond() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        rememberFourRecentSends(buyerId);
+
+        messageService.sendMessage(roomId, buyerId, request("fifth", List.of()));
+        Thread.sleep(1100);
+
+        assertThatThrownBy(() -> messageService.sendMessage(roomId, buyerId, request("later", List.of())))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.MESSAGE_SEND_LOCKED);
+        ChatParticipant sender = chatRoomRepository.findByRoomUuid(roomUuid)
+                .orElseThrow()
+                .findParticipant(buyerId.toString())
+                .orElseThrow();
+        assertThat(sender.getSendLockedUntil()).isAfter(Instant.now().plusSeconds(8));
+    }
+
+    @Test
+    void olderSend_doesNotOverwriteNewerPreview() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+
+        messageService.sendMessage(roomId, buyerId, request("first", List.of()));
+        ChatRoom room = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        Instant future = Instant.now().plusSeconds(30);
+        int unread = room.findParticipant(sellerId.toString()).orElseThrow().getUnreadCount();
+        room.setLastMessageAt(future);
+        room.setLastMessagePreview("newer");
+        chatRoomRepository.save(room);
+
+        messageService.sendMessage(roomId, buyerId, request("late", List.of()));
+
+        ChatRoom after = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        assertThat(after.getLastMessagePreview()).isEqualTo("newer");
+        assertThat(after.getLastMessageAt().toEpochMilli()).isEqualTo(future.toEpochMilli());
+        assertThat(after.findParticipant(sellerId.toString()).orElseThrow().getUnreadCount()).isEqualTo(unread + 1);
+    }
+
+    @Test
+    void mediaWithoutUploadSize_storesNullFileSize() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+
+        messageService.sendMessage(UUID.fromString(roomUuid), buyerId, request(null, List.of("photo.png")));
+
+        ChatMessage storedMessage = messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid).get(0);
+        assertThat(storedMessage.getMedia()).hasSize(1);
+        assertThat(storedMessage.getMedia().get(0).getFileSize()).isNull();
+        Document media = mongoTemplate.getCollection("messages")
+                .find(new Document("room_uuid", roomUuid))
+                .first()
+                .getList("media", Document.class)
+                .get(0);
+        assertThat(media).containsKey("file_size");
+        assertThat(media.get("file_size")).isNull();
+    }
+
     private ChatRoom saveRoom(UUID buyerId, UUID sellerId) {
         Instant now = Instant.now();
         ChatRoom room = ChatRoom.builder()
@@ -118,6 +244,18 @@ class MessageServiceTest {
                 .updatedAt(now)
                 .build();
         return chatRoomRepository.save(room);
+    }
+
+    private void rememberFourRecentSends(UUID buyerId) {
+        Instant now = Instant.now();
+        ChatRoom room = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        room.findParticipant(buyerId.toString()).orElseThrow().setRecentSendAt(List.of(
+                now.minusMillis(400),
+                now.minusMillis(300),
+                now.minusMillis(200),
+                now.minusMillis(100)
+        ));
+        chatRoomRepository.save(room);
     }
 
     private MessageSendRequest request(String content, List<String> mediaKeys) throws Exception {

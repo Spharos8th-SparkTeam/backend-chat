@@ -15,8 +15,11 @@ import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
 import com.spark.backend_chat.room.repository.ChatRoomRepository;
+import com.mongodb.client.model.FindOneAndUpdateOptions;
+import com.mongodb.client.model.ReturnDocument;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -28,6 +31,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -40,8 +45,6 @@ public class MessageService {
     private static final int SEND_BURST_LIMIT = 5;
     private static final int SEND_LOCK_SECONDS = 10;
     private static final int PREVIEW_MAX_LENGTH = 100;
-    // 전송 API는 object key만 받는다. messages validator는 file_size 1 이상을 요구한다.
-    private static final long UNKNOWN_FILE_SIZE = 1L;
 
     private final ChatRoomRepository chatRoomRepository;
     private final MessageRepository messageRepository;
@@ -68,7 +71,8 @@ public class MessageService {
         }
 
         Instant now = Instant.now();
-        assertSendAllowed(room.getRoomUuid(), memberUuid, sender, now);
+        String messagePreview = preview(body, media);
+        ChatRoom beforeReserve = reserveSendSlot(room.getRoomUuid(), memberUuid, now);
 
         ChatMessage message = ChatMessage.builder()
                 .messageUuid(UUID.randomUUID().toString())
@@ -80,16 +84,27 @@ public class MessageService {
                 .media(media)
                 .createdAt(now)
                 .build();
-        messageRepository.save(message);
-
-        long sentInLastSecond = messageRepository.countByRoomUuidAndSenderUuidAndCreatedAtGreaterThanEqual(
-                room.getRoomUuid(),
-                memberUuid,
-                now.minusSeconds(1)
-        );
-        updateRoomAfterSend(room.getRoomUuid(), memberUuid, now, preview(body, media), sentInLastSecond >= SEND_BURST_LIMIT);
-        log.info("메시지 전송. roomUuid={}, messageUuid={}", room.getRoomUuid(), message.getMessageUuid());
-        return toResponse(message);
+        ChatMessage saved = null;
+        boolean unreadUpdated = false;
+        boolean previewUpdated = false;
+        try {
+            saved = messageRepository.save(message);
+            unreadUpdated = incrementOtherUnread(room.getRoomUuid(), memberUuid);
+            previewUpdated = updatePreviewIfNewer(room.getRoomUuid(), now, messagePreview);
+        } catch (RuntimeException ex) {
+            compensateFailedSend(
+                    room.getRoomUuid(),
+                    memberUuid,
+                    saved,
+                    unreadUpdated,
+                    previewUpdated,
+                    beforeReserve,
+                    now
+            );
+            throw ex;
+        }
+        log.info("메시지 전송. roomUuid={}, messageUuid={}", room.getRoomUuid(), saved.getMessageUuid());
+        return toResponse(saved);
     }
 
     public MessageTranslateResponse translateMessage(
@@ -109,36 +124,166 @@ public class MessageService {
         return room;
     }
 
-    private void assertSendAllowed(String roomUuid, String memberUuid, ChatParticipant sender, Instant now) {
-        if (sender.getSendLockedUntil() != null && sender.getSendLockedUntil().isAfter(now)) {
+    private ChatRoom reserveSendSlot(String roomUuid, String senderUuid, Instant now) {
+        Date sentAt = Date.from(now);
+        Date windowStart = Date.from(now.minusSeconds(1));
+        Document previous = mongoTemplate.getCollection(mongoTemplate.getCollectionName(ChatRoom.class))
+                .findOneAndUpdate(
+                        reserveQuery(roomUuid, senderUuid, sentAt, windowStart),
+                        List.of(reserveUpdate(senderUuid, sentAt, windowStart, Date.from(now.plusSeconds(SEND_LOCK_SECONDS)))),
+                        new FindOneAndUpdateOptions().returnDocument(ReturnDocument.BEFORE)
+                );
+        if (previous == null) {
             throw new BusinessException(ErrorCode.MESSAGE_SEND_LOCKED);
         }
-        long recent = messageRepository.countByRoomUuidAndSenderUuidAndCreatedAtGreaterThanEqual(
-                roomUuid,
-                memberUuid,
-                now.minusSeconds(1)
-        );
-        if (recent >= SEND_BURST_LIMIT) {
-            throw new BusinessException(ErrorCode.MESSAGE_SEND_LOCKED);
-        }
+        return mongoTemplate.getConverter().read(ChatRoom.class, previous);
     }
 
-    private void updateRoomAfterSend(
-            String roomUuid,
-            String senderUuid,
-            Instant sentAt,
-            String preview,
-            boolean lockSender
-    ) {
+    private Document reserveQuery(String roomUuid, String senderUuid, Date sentAt, Date windowStart) {
+        Document recentCount = new Document("$size", new Document("$filter", new Document()
+                .append("input", new Document("$ifNull", List.of("$$sender.recent_send_at", List.of())))
+                .append("as", "t")
+                .append("cond", new Document("$gt", List.of("$$t", windowStart)))));
+        return new Document("room_uuid", roomUuid)
+                .append("$expr", new Document("$let", new Document()
+                        .append("vars", new Document("sender", senderExpression(senderUuid)))
+                        .append("in", new Document("$and", List.of(
+                                new Document("$ne", Arrays.asList("$$sender", null)),
+                                new Document("$lte", List.of(
+                                        new Document("$ifNull", List.of("$$sender.send_locked_until", sentAt)),
+                                        sentAt
+                                )),
+                                new Document("$lt", List.of(recentCount, SEND_BURST_LIMIT))
+                        )))));
+    }
+
+    private Document reserveUpdate(String senderUuid, Date sentAt, Date windowStart, Date lockUntil) {
+        Document recent = new Document("$filter", new Document()
+                .append("input", new Document("$concatArrays", List.of(
+                        new Document("$ifNull", List.of("$$p.recent_send_at", List.of())),
+                        List.of(sentAt)
+                )))
+                .append("as", "t")
+                .append("cond", new Document("$gt", List.of("$$t", windowStart))));
+        Document updatedSender = new Document("$mergeObjects", List.of(
+                "$$p",
+                new Document("recent_send_at", "$$recent")
+                        .append("send_locked_until", new Document("$cond", List.of(
+                                new Document("$gte", List.of(new Document("$size", "$$recent"), SEND_BURST_LIMIT)),
+                                lockUntil,
+                                "$$p.send_locked_until"
+                        )))
+        ));
+        return new Document("$set", new Document("participants", new Document("$map", new Document()
+                .append("input", "$participants")
+                .append("as", "p")
+                .append("in", new Document("$cond", List.of(
+                        new Document("$eq", List.of("$$p.member_uuid", senderUuid)),
+                        new Document("$let", new Document()
+                                .append("vars", new Document("recent", recent))
+                                .append("in", updatedSender)),
+                        "$$p"
+                ))))));
+    }
+
+    private Document senderExpression(String senderUuid) {
+        return new Document("$first", new Document("$filter", new Document()
+                .append("input", "$participants")
+                .append("as", "p")
+                .append("cond", new Document("$eq", List.of("$$p.member_uuid", senderUuid)))));
+    }
+
+    private boolean incrementOtherUnread(String roomUuid, String senderUuid) {
+        Update update = new Update()
+                .inc("participants.$[other].unread_count", 1)
+                .filterArray(Criteria.where("other.member_uuid").ne(senderUuid));
+        var result = mongoTemplate.updateFirst(
+                Query.query(Criteria.where("room_uuid").is(roomUuid)),
+                update,
+                ChatRoom.class
+        );
+        if (result.getMatchedCount() == 0) {
+            throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
+        }
+        return true;
+    }
+
+    private boolean updatePreviewIfNewer(String roomUuid, Instant sentAt, String preview) {
+        Query query = Query.query(new Criteria().andOperator(
+                Criteria.where("room_uuid").is(roomUuid),
+                new Criteria().orOperator(
+                        Criteria.where("last_message_at").is(null),
+                        Criteria.where("last_message_at").lt(sentAt)
+                )
+        ));
         Update update = new Update()
                 .set("last_message_at", sentAt)
                 .set("last_message_preview", preview)
-                .set("updated_at", sentAt)
-                .inc("participants.$[other].unread_count", 1)
-                .filterArray(Criteria.where("other.member_uuid").ne(senderUuid));
-        if (lockSender) {
-            update.set("participants.$[self].send_locked_until", sentAt.plusSeconds(SEND_LOCK_SECONDS))
-                    .filterArray(Criteria.where("self.member_uuid").is(senderUuid));
+                .set("updated_at", sentAt);
+        return mongoTemplate.updateFirst(query, update, ChatRoom.class).getMatchedCount() > 0;
+    }
+
+    private void compensateFailedSend(
+            String roomUuid,
+            String senderUuid,
+            ChatMessage saved,
+            boolean unreadUpdated,
+            boolean previewUpdated,
+            ChatRoom beforeReserve,
+            Instant sentAt
+    ) {
+        try {
+            if (saved != null) {
+                messageRepository.delete(saved);
+            }
+            if (unreadUpdated) {
+                mongoTemplate.updateFirst(
+                        Query.query(Criteria.where("room_uuid").is(roomUuid)),
+                        new Update()
+                                .inc("participants.$[other].unread_count", -1)
+                                .filterArray(Criteria.where("other.member_uuid").ne(senderUuid)),
+                        ChatRoom.class
+                );
+            }
+            if (previewUpdated) {
+                restorePreview(roomUuid, beforeReserve, sentAt);
+            }
+            restoreSendSlot(roomUuid, senderUuid, beforeReserve);
+        } catch (RuntimeException ex) {
+            log.error("메시지 전송 보상 실패. roomUuid={}", roomUuid, ex);
+        }
+    }
+
+    private void restorePreview(String roomUuid, ChatRoom beforeReserve, Instant sentAt) {
+        Query query = Query.query(Criteria.where("room_uuid").is(roomUuid).and("last_message_at").is(sentAt));
+        Update update = new Update();
+        if (beforeReserve.getLastMessageAt() == null) {
+            update.unset("last_message_at");
+        } else {
+            update.set("last_message_at", beforeReserve.getLastMessageAt());
+        }
+        if (beforeReserve.getLastMessagePreview() == null) {
+            update.unset("last_message_preview");
+        } else {
+            update.set("last_message_preview", beforeReserve.getLastMessagePreview());
+        }
+        update.set("updated_at", beforeReserve.getUpdatedAt());
+        mongoTemplate.updateFirst(query, update, ChatRoom.class);
+    }
+
+    private void restoreSendSlot(String roomUuid, String senderUuid, ChatRoom beforeReserve) {
+        ChatParticipant previous = beforeReserve.findParticipant(senderUuid)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
+        Update update = new Update().filterArray(Criteria.where("self.member_uuid").is(senderUuid));
+        if (previous.getRecentSendAt() == null || previous.getRecentSendAt().isEmpty()) {
+            update.unset("participants.$[self].recent_send_at");
+        } else {
+            update.set("participants.$[self].recent_send_at", previous.getRecentSendAt());
+        }
+        if (previous.getSendLockedUntil() == null) {
+            update.unset("participants.$[self].send_locked_until");
+        } else {
+            update.set("participants.$[self].send_locked_until", previous.getSendLockedUntil());
         }
         mongoTemplate.updateFirst(Query.query(Criteria.where("room_uuid").is(roomUuid)), update, ChatRoom.class);
     }
@@ -166,7 +311,7 @@ public class MessageService {
                     .objectKey(mediaKey.trim())
                     .fileType(fileTypeOf(extension))
                     .fileExt(extension)
-                    .fileSize(UNKNOWN_FILE_SIZE)
+                    .fileSize(null)
                     .sortOrder(sortOrder)
                     .purgeAt(purgeAt)
                     .build());
