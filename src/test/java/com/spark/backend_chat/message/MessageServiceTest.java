@@ -281,6 +281,74 @@ class MessageServiceTest extends MongoTestSupport {
         assertThat(chatRoomService.getChatRooms(sellerId).get(0).getUnreadCount()).isEqualTo(2);
     }
 
+    @Test
+    void roomUpdateFailure_removesSystemCardAndKeepsUnread() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        setField(messageService, "failRoomEffect", true);
+
+        assertThatThrownBy(() -> messageService.createSystemMessage(
+                UUID.fromString(roomUuid),
+                buyerId,
+                systemRequest(SystemCode.PURCHASE_REQUEST, UUID.randomUUID(), null)
+        )).isInstanceOf(IllegalStateException.class);
+
+        assertThat(messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid)).isEmpty();
+        assertThat(chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow()
+                .findParticipant(sellerId.toString()).orElseThrow()
+                .getUnreadCount()).isZero();
+    }
+
+    @Test
+    void failedSendCompensation_keepsLaterSendSlotAndZeroUnread() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        ChatRoom beforeSend = saveRoom(buyerId, sellerId);
+        roomUuid = beforeSend.getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        messageService.sendMessage(roomId, buyerId, request("먼저", List.of()));
+
+        ChatRoom afterSend = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        Instant later = Instant.now().plusSeconds(5);
+        ChatParticipant buyer = afterSend.findParticipant(buyerId.toString()).orElseThrow();
+        List<Instant> recent = new ArrayList<>(buyer.getRecentSendAt());
+        recent.add(later);
+        buyer.setRecentSendAt(recent);
+        afterSend.findParticipant(sellerId.toString()).orElseThrow().setUnreadCount(0);
+        chatRoomRepository.save(afterSend);
+
+        ChatMessage saved = messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid).get(0);
+        var compensate = MessageService.class.getDeclaredMethod(
+                "compensateFailedSend",
+                String.class,
+                String.class,
+                ChatMessage.class,
+                boolean.class,
+                boolean.class,
+                ChatRoom.class,
+                Instant.class
+        );
+        compensate.setAccessible(true);
+        compensate.invoke(
+                messageService,
+                roomUuid,
+                buyerId.toString(),
+                saved,
+                true,
+                true,
+                beforeSend,
+                saved.getCreatedAt()
+        );
+
+        ChatRoom restored = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow();
+        assertThat(messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid)).isEmpty();
+        assertThat(restored.findParticipant(sellerId.toString()).orElseThrow().getUnreadCount()).isZero();
+        assertThat(restored.findParticipant(buyerId.toString()).orElseThrow().getRecentSendAt())
+                .isNotEmpty()
+                .anyMatch((sentAt) -> Math.abs(sentAt.toEpochMilli() - later.toEpochMilli()) < 1000);
+    }
+
     private ChatRoom saveRoom(UUID buyerId, UUID sellerId) {
         Instant now = Instant.now();
         ChatRoom room = ChatRoom.builder()
