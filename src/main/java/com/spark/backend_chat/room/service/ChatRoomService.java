@@ -12,6 +12,7 @@ import com.spark.backend_chat.room.dto.response.ChatRoomSummaryResponse;
 import com.spark.backend_chat.room.enums.ChatRoomStatus;
 import com.spark.backend_chat.room.enums.ParticipantRole;
 import com.spark.backend_chat.room.repository.ChatRoomRepository;
+import com.mongodb.client.result.UpdateResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -180,7 +181,10 @@ public class ChatRoomService {
         Update update = new Update()
                 .set("participants.$.unread_count", 0)
                 .set("updated_at", readAt);
-        mongoTemplate.updateFirst(query, update, ChatRoom.class);
+        UpdateResult result = mongoTemplate.updateFirst(query, update, ChatRoom.class);
+        if (result.getMatchedCount() == 0) {
+            throw new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER);
+        }
 
         return ChatRoomReadResponse.builder()
                 .chatRoomId(chatRoomId)

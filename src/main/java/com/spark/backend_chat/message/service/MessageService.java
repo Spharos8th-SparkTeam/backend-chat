@@ -271,7 +271,11 @@ public class MessageService {
         Document update = new Document("$set", new Document()
                 .append("participants", participants)
                 .append("last_message_at", new Document("$cond", List.of(newerMissing, sentAtDate, "$last_message_at")))
-                .append("last_message_preview", new Document("$cond", List.of(newerMissing, messagePreview, "$last_message_preview")))
+                .append("last_message_preview", new Document("$cond", List.of(
+                        newerMissing,
+                        new Document("$literal", messagePreview),
+                        "$last_message_preview"
+                )))
                 .append("updated_at", new Document("$cond", List.of(newerMissing, sentAtDate, "$updated_at"))));
         Document after = mongoTemplate.getCollection(mongoTemplate.getCollectionName(ChatRoom.class))
                 .findOneAndUpdate(
@@ -363,7 +367,8 @@ public class MessageService {
         Document restoredSender = new Document("$mergeObjects", List.of(
                 "$$p",
                 new Document("recent_send_at", recentWithoutThisSend)
-                        .append("send_locked_until", new Document("$cond", List.of(
+                        // List.of는 null을 거절해서, 이전 잠금이 없으면 슬롯 복원 전체가 중단된다.
+                        .append("send_locked_until", new Document("$cond", Arrays.asList(
                                 new Document("$eq", List.of("$$p.send_locked_until", lockUntil)),
                                 previousLock,
                                 "$$p.send_locked_until"

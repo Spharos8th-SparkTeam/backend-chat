@@ -301,6 +301,40 @@ class MessageServiceTest extends MongoTestSupport {
     }
 
     @Test
+    void dollarPrefixedBody_keepsPreviewLiteral() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+
+        messageService.sendMessage(UUID.fromString(roomUuid), buyerId, request("$100 입금", List.of()));
+
+        assertThat(chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow().getLastMessagePreview())
+                .isEqualTo("$100 입금");
+    }
+
+    @Test
+    void fifthSendFailureWithoutPriorLock_clearsReservationAndLock() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        rememberFourRecentSends(buyerId);
+        setField(messageService, "failRoomEffect", true);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                UUID.fromString(roomUuid),
+                buyerId,
+                request("다섯", List.of())
+        )).isInstanceOf(IllegalStateException.class);
+
+        ChatParticipant buyer = chatRoomRepository.findByRoomUuid(roomUuid).orElseThrow()
+                .findParticipant(buyerId.toString())
+                .orElseThrow();
+        assertThat(messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid)).isEmpty();
+        assertThat(buyer.getSendLockedUntil()).isNull();
+        assertThat(buyer.getRecentSendAt()).hasSize(4);
+    }
+
+    @Test
     void failedSendCompensation_keepsLaterSendSlotAndZeroUnread() throws Exception {
         UUID buyerId = UUID.randomUUID();
         UUID sellerId = UUID.randomUUID();
