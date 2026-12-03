@@ -23,6 +23,72 @@ jobs:
           docker build -t "${{ secrets.DOCKER_USERNAME }}/chat-service:${{ github.run_number }}" .
           docker push "${{ secrets.DOCKER_USERNAME }}/chat-service:${{ github.run_number }}"
 
+  Deploy-Dev:
+    needs: CI-CD
+    if: github.event.pull_request.base.ref == 'develop'
+    runs-on: [self-hosted, Windows, X64]
+    steps:
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Deploy to develop
+        shell: powershell
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          IMAGE_TAG: ${{ github.run_number }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI_DEV }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ([string]::IsNullOrWhiteSpace($env:MONGODB_URI)) { exit 1 }
+          $image = "$env:DOCKER_USERNAME/chat-service:$env:IMAGE_TAG"
+          docker pull $image
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $network = @(
+            docker network ls --format "{{.Name}}" |
+            Where-Object { $_ -eq "spharos" }
+          )
+          if ($network.Count -eq 0) {
+            docker network create spharos
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $container = @(
+            docker ps -a --filter "name=chat-service" --format "{{.Names}}" |
+            Where-Object { $_ -eq "chat-service" }
+          )
+          if ($container.Count -gt 0) {
+            docker rm -f chat-service
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          docker run -d `
+            --name chat-service `
+            --restart unless-stopped `
+            --network spharos `
+            -e "MONGODB_URI=$env:MONGODB_URI" `
+            -e SERVER_PORT=8085 `
+            -e SPRING_PROFILES_ACTIVE=dev `
+            $image
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $running = docker inspect -f "{{.State.Running}}" chat-service
+          if ($LASTEXITCODE -ne 0 -or $running -ne "true") { exit 1 }
+          docker run --rm --network spharos curlimages/curl:8.5.0 `
+            --fail --silent --show-error --retry 10 --retry-delay 3 `
+            http://chat-service:8085/v3/api-docs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Check chat-service Container
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          docker ps --filter "name=^/chat-service$"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $running = docker inspect -f "{{.State.Running}}" chat-service
+          if ($LASTEXITCODE -ne 0 -or $running -ne "true") { exit 1 }
+
   Deploy-Prod:
     needs: CI-CD
     if: github.event.pull_request.base.ref == 'main'
