@@ -5,6 +5,7 @@ import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
 import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomLeaveResponse;
+import com.spark.backend_chat.room.dto.response.ChatRoomReadResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomSummaryResponse;
 import com.spark.backend_chat.room.service.ChatRoomService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -58,6 +59,16 @@ public class ChatRoomController {
     ) {
         validateMemberId(memberId);
         return ResponseEntity.ok(chatRoomService.leaveChatRoom(chatRoomId, memberId));
+    }
+
+    @Operation(summary = "채팅방 읽음 처리")
+    @PostMapping("/{chatRoomId}/read")
+    public ResponseEntity<ChatRoomReadResponse> markRead(
+            @PathVariable UUID chatRoomId,
+            @RequestHeader("X-Member-UUID") UUID memberId
+    ) {
+        validateMemberId(memberId);
+        return ResponseEntity.ok(chatRoomService.markRead(chatRoomId, memberId));
     }
 
     private void validateMemberId(UUID memberId) {

@@ -6,11 +6,15 @@ import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.document.MessageMedia;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
+import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
 import com.spark.backend_chat.message.dto.response.MessageResponse;
 import com.spark.backend_chat.message.dto.response.MessageTranslateResponse;
 import com.spark.backend_chat.message.enums.MediaFileType;
 import com.spark.backend_chat.message.enums.MessageType;
 import com.spark.backend_chat.message.enums.SenderRole;
+import com.spark.backend_chat.message.enums.SystemCode;
+import com.spark.backend_chat.message.enums.WarningCode;
+import com.spark.backend_chat.message.support.ChatWarningDetector;
 import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
@@ -45,6 +49,9 @@ public class MessageService {
     private static final int SEND_BURST_LIMIT = 5;
     private static final int SEND_LOCK_SECONDS = 10;
     private static final int PREVIEW_MAX_LENGTH = 100;
+
+    // 테스트에서 방 갱신 실패 후 카드와 안 읽은 수가 같이 되돌아가는지 확인할 때 사용
+    private volatile boolean failRoomEffect;
 
     private final ChatRoomRepository chatRoomRepository;
     private final MessageRepository messageRepository;
@@ -89,8 +96,8 @@ public class MessageService {
         boolean previewUpdated = false;
         try {
             saved = messageRepository.save(message);
-            unreadUpdated = incrementOtherUnread(room.getRoomUuid(), memberUuid);
-            previewUpdated = updatePreviewIfNewer(room.getRoomUuid(), now, messagePreview);
+            previewUpdated = recordMessageOnRoom(room.getRoomUuid(), memberUuid, now, messagePreview);
+            unreadUpdated = true;
         } catch (RuntimeException ex) {
             compensateFailedSend(
                     room.getRoomUuid(),
@@ -103,7 +110,48 @@ public class MessageService {
             );
             throw ex;
         }
+        appendWarningOrCompensate(room.getRoomUuid(), memberUuid, body, now, saved, beforeReserve);
         log.info("메시지 전송. roomUuid={}, messageUuid={}", room.getRoomUuid(), saved.getMessageUuid());
+        return toResponse(saved);
+    }
+
+    public MessageResponse createSystemMessage(
+            UUID chatRoomId,
+            UUID memberId,
+            SystemMessageCreateRequest request
+    ) {
+        ChatRoom room = requireActiveRoom(chatRoomId, memberId);
+        if (!isPurchaseSystemCode(request.getSystemCode())) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
+        String memberUuid = memberId.toString();
+        Instant now = Instant.now();
+        String body = systemBody(request.getSystemCode(), request.getContent());
+        ChatMessage message = ChatMessage.builder()
+                .messageUuid(UUID.randomUUID().toString())
+                .roomUuid(room.getRoomUuid())
+                .senderRole(SenderRole.SYSTEM)
+                .messageType(MessageType.SYSTEM)
+                .systemCode(request.getSystemCode())
+                .purchaseUuid(request.getPurchaseId().toString())
+                .body(body)
+                .createdAt(now)
+                .build();
+
+        ChatMessage saved = messageRepository.save(message);
+        try {
+            recordMessageOnRoom(room.getRoomUuid(), memberUuid, now, preview(body, List.of()));
+        } catch (RuntimeException ex) {
+            messageRepository.delete(saved);
+            throw ex;
+        }
+        log.info(
+                "시스템 메시지 생성. roomUuid={}, systemCode={}, purchaseUuid={}",
+                room.getRoomUuid(),
+                request.getSystemCode(),
+                request.getPurchaseId()
+        );
         return toResponse(saved);
     }
 
@@ -193,34 +241,53 @@ public class MessageService {
                 .append("cond", new Document("$eq", List.of("$$p.member_uuid", senderUuid)))));
     }
 
-    private boolean incrementOtherUnread(String roomUuid, String senderUuid) {
-        Update update = new Update()
-                .inc("participants.$[other].unread_count", 1)
-                .filterArray(Criteria.where("other.member_uuid").ne(senderUuid));
-        var result = mongoTemplate.updateFirst(
-                Query.query(Criteria.where("room_uuid").is(roomUuid)),
-                update,
-                ChatRoom.class
-        );
-        if (result.getMatchedCount() == 0) {
+    private boolean recordMessageOnRoom(
+            String roomUuid,
+            String senderUuid,
+            Instant sentAt,
+            String messagePreview
+    ) {
+        if (failRoomEffect) {
+            failRoomEffect = false;
+            throw new IllegalStateException("방 갱신 실패");
+        }
+        Date sentAtDate = Date.from(sentAt);
+        Document newerMissing = new Document("$or", List.of(
+                new Document("$eq", Arrays.asList("$last_message_at", null)),
+                new Document("$lt", Arrays.asList("$last_message_at", sentAtDate))
+        ));
+        Document incremented = new Document("$mergeObjects", List.of(
+                "$$p",
+                new Document("unread_count", new Document("$add", Arrays.asList("$$p.unread_count", 1)))
+        ));
+        Document participants = new Document("$map", new Document()
+                .append("input", "$participants")
+                .append("as", "p")
+                .append("in", new Document("$cond", List.of(
+                        new Document("$ne", Arrays.asList("$$p.member_uuid", senderUuid)),
+                        incremented,
+                        "$$p"
+                ))));
+        Document update = new Document("$set", new Document()
+                .append("participants", participants)
+                .append("last_message_at", new Document("$cond", List.of(newerMissing, sentAtDate, "$last_message_at")))
+                .append("last_message_preview", new Document("$cond", List.of(
+                        newerMissing,
+                        new Document("$literal", messagePreview),
+                        "$last_message_preview"
+                )))
+                .append("updated_at", new Document("$cond", List.of(newerMissing, sentAtDate, "$updated_at"))));
+        Document after = mongoTemplate.getCollection(mongoTemplate.getCollectionName(ChatRoom.class))
+                .findOneAndUpdate(
+                        new Document("room_uuid", roomUuid),
+                        List.of(update),
+                        new FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
+                );
+        if (after == null) {
             throw new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND);
         }
-        return true;
-    }
-
-    private boolean updatePreviewIfNewer(String roomUuid, Instant sentAt, String preview) {
-        Query query = Query.query(new Criteria().andOperator(
-                Criteria.where("room_uuid").is(roomUuid),
-                new Criteria().orOperator(
-                        Criteria.where("last_message_at").is(null),
-                        Criteria.where("last_message_at").lt(sentAt)
-                )
-        ));
-        Update update = new Update()
-                .set("last_message_at", sentAt)
-                .set("last_message_preview", preview)
-                .set("updated_at", sentAt);
-        return mongoTemplate.updateFirst(query, update, ChatRoom.class).getMatchedCount() > 0;
+        Date lastMessageAt = after.getDate("last_message_at");
+        return lastMessageAt != null && lastMessageAt.getTime() == sentAtDate.getTime();
     }
 
     private void compensateFailedSend(
@@ -237,18 +304,16 @@ public class MessageService {
                 messageRepository.delete(saved);
             }
             if (unreadUpdated) {
-                mongoTemplate.updateFirst(
-                        Query.query(Criteria.where("room_uuid").is(roomUuid)),
-                        new Update()
-                                .inc("participants.$[other].unread_count", -1)
-                                .filterArray(Criteria.where("other.member_uuid").ne(senderUuid)),
-                        ChatRoom.class
-                );
+                try {
+                    decrementOtherUnreadIfPositive(roomUuid, senderUuid);
+                } catch (RuntimeException ex) {
+                    log.error("안 읽은 수 보상 실패. roomUuid={}", roomUuid, ex);
+                }
             }
             if (previewUpdated) {
                 restorePreview(roomUuid, beforeReserve, sentAt);
             }
-            restoreSendSlot(roomUuid, senderUuid, beforeReserve);
+            restoreSendSlot(roomUuid, senderUuid, beforeReserve, sentAt);
         } catch (RuntimeException ex) {
             log.error("메시지 전송 보상 실패. roomUuid={}", roomUuid, ex);
         }
@@ -271,21 +336,54 @@ public class MessageService {
         mongoTemplate.updateFirst(query, update, ChatRoom.class);
     }
 
-    private void restoreSendSlot(String roomUuid, String senderUuid, ChatRoom beforeReserve) {
+    private void decrementOtherUnreadIfPositive(String roomUuid, String senderUuid) {
+        mongoTemplate.updateFirst(
+                Query.query(Criteria.where("room_uuid").is(roomUuid)),
+                new Update()
+                        .inc("participants.$[other].unread_count", -1)
+                        .filterArray(new Criteria().andOperator(
+                                Criteria.where("other.member_uuid").ne(senderUuid),
+                                Criteria.where("other.unread_count").gt(0)
+                        )),
+                ChatRoom.class
+        );
+    }
+
+    private void restoreSendSlot(
+            String roomUuid,
+            String senderUuid,
+            ChatRoom beforeReserve,
+            Instant sentAt
+    ) {
         ChatParticipant previous = beforeReserve.findParticipant(senderUuid)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
-        Update update = new Update().filterArray(Criteria.where("self.member_uuid").is(senderUuid));
-        if (previous.getRecentSendAt() == null || previous.getRecentSendAt().isEmpty()) {
-            update.unset("participants.$[self].recent_send_at");
-        } else {
-            update.set("participants.$[self].recent_send_at", previous.getRecentSendAt());
-        }
-        if (previous.getSendLockedUntil() == null) {
-            update.unset("participants.$[self].send_locked_until");
-        } else {
-            update.set("participants.$[self].send_locked_until", previous.getSendLockedUntil());
-        }
-        mongoTemplate.updateFirst(Query.query(Criteria.where("room_uuid").is(roomUuid)), update, ChatRoom.class);
+        Date sentAtDate = Date.from(sentAt);
+        Date lockUntil = Date.from(sentAt.plusSeconds(SEND_LOCK_SECONDS));
+        Date previousLock = previous.getSendLockedUntil() == null ? null : Date.from(previous.getSendLockedUntil());
+        Document recentWithoutThisSend = new Document("$filter", new Document()
+                .append("input", new Document("$ifNull", List.of("$$p.recent_send_at", List.of())))
+                .append("as", "t")
+                .append("cond", new Document("$ne", List.of("$$t", sentAtDate))));
+        Document restoredSender = new Document("$mergeObjects", List.of(
+                "$$p",
+                new Document("recent_send_at", recentWithoutThisSend)
+                        // List.of는 null을 거절해서, 이전 잠금이 없으면 슬롯 복원 전체가 중단된다.
+                        .append("send_locked_until", new Document("$cond", Arrays.asList(
+                                new Document("$eq", List.of("$$p.send_locked_until", lockUntil)),
+                                previousLock,
+                                "$$p.send_locked_until"
+                        )))
+        ));
+        Document update = new Document("$set", new Document("participants", new Document("$map", new Document()
+                .append("input", "$participants")
+                .append("as", "p")
+                .append("in", new Document("$cond", List.of(
+                        new Document("$eq", List.of("$$p.member_uuid", senderUuid)),
+                        restoredSender,
+                        "$$p"
+                ))))));
+        mongoTemplate.getCollection(mongoTemplate.getCollectionName(ChatRoom.class))
+                .updateOne(new Document("room_uuid", roomUuid), List.of(update));
     }
 
     private String normalizeBody(String content) {
@@ -348,6 +446,75 @@ public class MessageService {
         return video ? MessageType.VIDEO : MessageType.IMAGE;
     }
 
+    private void appendWarningOrCompensate(
+            String roomUuid,
+            String senderUuid,
+            String body,
+            Instant sentAt,
+            ChatMessage saved,
+            ChatRoom beforeReserve
+    ) {
+        WarningCode warningCode = ChatWarningDetector.detect(body);
+        if (warningCode == null) {
+            return;
+        }
+        Instant warningAt = sentAt.plusMillis(1);
+        String warningBody = warningBody(warningCode);
+        ChatMessage warning = ChatMessage.builder()
+                .messageUuid(UUID.randomUUID().toString())
+                .roomUuid(roomUuid)
+                .senderRole(SenderRole.SYSTEM)
+                .messageType(MessageType.SYSTEM)
+                .systemCode(warningSystemCode(warningCode))
+                .warningCode(warningCode)
+                .body(warningBody)
+                .createdAt(warningAt)
+                .build();
+        ChatMessage warningSaved = null;
+        try {
+            warningSaved = messageRepository.save(warning);
+            recordMessageOnRoom(roomUuid, senderUuid, warningAt, warningBody);
+        } catch (RuntimeException ex) {
+            if (warningSaved != null) {
+                messageRepository.delete(warningSaved);
+            }
+            compensateFailedSend(roomUuid, senderUuid, saved, true, true, beforeReserve, sentAt);
+            throw ex;
+        }
+    }
+
+    private boolean isPurchaseSystemCode(SystemCode systemCode) {
+        return systemCode == SystemCode.PURCHASE_REQUEST
+                || systemCode == SystemCode.PAYMENT_REQUEST
+                || systemCode == SystemCode.PURCHASE_REJECTED;
+    }
+
+    private String systemBody(SystemCode systemCode, String content) {
+        if (content != null && !content.isBlank()) {
+            return content.trim();
+        }
+        return switch (systemCode) {
+            case PURCHASE_REQUEST -> "구매를 신청합니다. 수락해 주세요.";
+            case PAYMENT_REQUEST -> "판매자가 구매를 승인했어요. 결제를 진행해 주세요.";
+            case PURCHASE_REJECTED -> "판매자가 구매 신청을 거절했습니다. 상품은 판매중으로 유지됩니다.";
+            default -> throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        };
+    }
+
+    private SystemCode warningSystemCode(WarningCode warningCode) {
+        if (warningCode == WarningCode.PERSONAL_INFO) {
+            return SystemCode.PERSONAL_INFO_WARNING;
+        }
+        return SystemCode.EXTERNAL_PAYMENT_WARNING;
+    }
+
+    private String warningBody(WarningCode warningCode) {
+        if (warningCode == WarningCode.PERSONAL_INFO) {
+            return "개인정보 전송이 감지되었습니다. 개인정보 공유에 유의해 주세요.";
+        }
+        return "외부 결제가 감지되었습니다. 플랫폼 내 결제를 이용해 주세요.";
+    }
+
     private String preview(String body, List<MessageMedia> media) {
         if (body != null) {
             return body.length() <= PREVIEW_MAX_LENGTH ? body : body.substring(0, PREVIEW_MAX_LENGTH);
@@ -366,6 +533,9 @@ public class MessageService {
                 .senderId(message.getSenderUuid() == null ? null : UUID.fromString(message.getSenderUuid()))
                 .content(message.getBody())
                 .mediaKeys(mediaKeys)
+                .systemCode(message.getSystemCode())
+                .warningCode(message.getWarningCode())
+                .purchaseId(message.getPurchaseUuid() == null ? null : UUID.fromString(message.getPurchaseUuid()))
                 .createdAt(LocalDateTime.ofInstant(message.getCreatedAt(), ZoneOffset.UTC))
                 .build();
     }

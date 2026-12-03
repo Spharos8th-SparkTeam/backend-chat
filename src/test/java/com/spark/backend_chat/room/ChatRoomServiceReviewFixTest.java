@@ -14,10 +14,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -26,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
 
 @SpringBootTest
 class ChatRoomServiceReviewFixTest extends MongoTestSupport {
@@ -33,8 +40,11 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     @Autowired
     private ChatRoomService chatRoomService;
 
-    @Autowired
+    @MockitoSpyBean
     private ChatRoomRepository chatRoomRepository;
+
+    @Autowired
+    private MongoTemplate mongoTemplate;
 
     private UUID buyerId;
     private UUID sellerId;
@@ -105,6 +115,45 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
                 .get()
                 .extracting((participant) -> participant.getLeftAt())
                 .isNotNull();
+    }
+
+    @Test
+    void markRead_repeatOnActiveParticipant_succeeds() {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoom(buyerId, sellerId, productId);
+
+        assertThat(chatRoomService.markRead(roomId, buyerId).getUnreadCount()).isZero();
+        assertThat(chatRoomService.markRead(roomId, buyerId).getUnreadCount()).isZero();
+    }
+
+    @Test
+    void markRead_leftBeforeUpdate_fails() {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoom(buyerId, sellerId, productId);
+        String roomUuid = roomId.toString();
+
+        doAnswer((invocation) -> {
+            ChatRoom found = mongoTemplate.findOne(
+                    Query.query(Criteria.where("room_uuid").is(roomUuid)),
+                    ChatRoom.class
+            );
+            mongoTemplate.updateFirst(
+                    Query.query(Criteria.where("room_uuid").is(roomUuid)
+                            .and("participants.member_uuid").is(buyerId.toString())),
+                    new Update().set("participants.$.left_at", Instant.now()),
+                    ChatRoom.class
+            );
+            return Optional.ofNullable(found);
+        }).when(chatRoomRepository).findByRoomUuid(roomUuid);
+
+        assertThatThrownBy(() -> chatRoomService.markRead(roomId, buyerId))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.NOT_AUTHORIZED_OTHER);
     }
 
     private UUID seedOpenRoom(UUID buyerId, UUID sellerId, UUID productId) {

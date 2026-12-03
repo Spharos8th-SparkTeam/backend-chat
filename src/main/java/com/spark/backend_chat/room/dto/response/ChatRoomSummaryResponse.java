@@ -15,4 +15,5 @@ public class ChatRoomSummaryResponse {
     private UUID counterpartMemberId;
     private String lastMessagePreview;
     private LocalDateTime lastMessageAt;
+    private int unreadCount;
 }

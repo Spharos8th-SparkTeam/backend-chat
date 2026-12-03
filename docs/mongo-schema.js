@@ -200,6 +200,8 @@ chatDb.createCollection("messages", {
                 minimum: 1,
                 description: "바이트 수. null 또는 생략은 업로드 연동 전 미확인. 1은 실제 1바이트",
               },
+              // 이미 있는 messages 컬렉션은 이 파일을 다시 실행해도 validator가 바뀌지 않는다.
+              // 배포 시 collMod로 validator를 갱신해야 file_size: null 첨부가 통과한다.
               sort_order: { bsonType: "int", minimum: 0, maximum: 9 },
               purge_at: { bsonType: ["date", "null"] },
             },
