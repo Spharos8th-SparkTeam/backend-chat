@@ -1,0 +1,9 @@
+server:
+  port: ${SERVER_PORT:8085}
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: backend-chat
+  mongodb:
+    uri: ${MONGODB_URI}

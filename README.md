@@ -69,7 +69,7 @@ backend-chat
 | `MONGODB_URI` | MongoDB 연결 URI |
 | `TEST_MONGODB_URI` | 테스트 전용 Mongo URI (미설정 시 `mongodb://localhost:27017/respark_chat_test`) |
 | `SPRING_PROFILES_ACTIVE` | Spring Profile |
-| `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). 운영은 `8085` |
+| `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). `dev` 프로필 기본값과 운영은 `8085` |
 
 > `gradlew test`는 개발 DB(`respark_chat`)가 아닌 테스트 URI를 사용한다. CI/로컬에서 Mongo를 제공하거나 `TEST_MONGODB_URI`로 주입한다.
 
