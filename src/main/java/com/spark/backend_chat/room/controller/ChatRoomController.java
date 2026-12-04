@@ -1,7 +1,6 @@
 package com.spark.backend_chat.room.controller;
 
-import com.spark.backend_chat.common.error.BusinessException;
-import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.common.auth.LoginMember;
 import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
 import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
 import com.spark.backend_chat.room.dto.response.ChatRoomLeaveResponse;
@@ -31,13 +30,14 @@ import java.util.UUID;
 public class ChatRoomController {
 
     private final ChatRoomService chatRoomService;
+    private final LoginMember loginMember;
 
     @Operation(summary = "채팅방 목록 조회")
     @GetMapping
     public ResponseEntity<List<ChatRoomSummaryResponse>> getChatRooms(
             @RequestHeader("X-Member-UUID") UUID memberId
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(chatRoomService.getChatRooms(memberId));
     }
 
@@ -47,7 +47,7 @@ public class ChatRoomController {
             @RequestHeader("X-Member-UUID") UUID memberId,
             @Valid @RequestBody ChatRoomCreateRequest request
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(chatRoomService.createChatRoom(memberId, request));
     }
 
@@ -57,7 +57,7 @@ public class ChatRoomController {
             @PathVariable UUID chatRoomId,
             @RequestHeader("X-Member-UUID") UUID memberId
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(chatRoomService.leaveChatRoom(chatRoomId, memberId));
     }
 
@@ -67,13 +67,8 @@ public class ChatRoomController {
             @PathVariable UUID chatRoomId,
             @RequestHeader("X-Member-UUID") UUID memberId
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(chatRoomService.markRead(chatRoomId, memberId));
     }
 
-    private void validateMemberId(UUID memberId) {
-        if (memberId == null) {
-            throw new BusinessException(ErrorCode.MISSING_MEMBER_UUID);
-        }
-    }
 }
