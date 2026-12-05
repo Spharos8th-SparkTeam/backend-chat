@@ -7,3 +7,10 @@ spring:
     name: backend-chat
   mongodb:
     uri: ${MONGODB_URI}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://eureka:8761/eureka/
+  instance:
+    prefer-ip-address: true

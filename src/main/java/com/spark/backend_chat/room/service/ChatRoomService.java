@@ -1,5 +1,6 @@
 package com.spark.backend_chat.room.service;
 
+import com.spark.backend_chat.common.client.ProductClient;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.room.document.ChatParticipant;
@@ -35,6 +36,7 @@ public class ChatRoomService {
 
     private final ChatRoomRepository chatRoomRepository;
     private final MongoTemplate mongoTemplate;
+    private final ProductClient productClient;
 
     public List<ChatRoomSummaryResponse> getChatRooms(UUID memberId) {
         String memberUuid = memberId.toString();
@@ -47,9 +49,31 @@ public class ChatRoomService {
                 .toList();
     }
 
-    // 상품 서비스 실판매자 검증 연동 전까지 신규 생성 경로 비공개
     public ChatRoomCreateResponse createChatRoom(UUID memberId, ChatRoomCreateRequest request) {
-        throw new BusinessException(ErrorCode.FEATURE_NOT_READY);
+        if (memberId.equals(request.getSellerId())) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
+        UUID sellerId = productClient.getSellerId(request.getProductId());
+        if (!sellerId.equals(request.getSellerId()) || sellerId.equals(memberId)) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
+        String buyerUuid = memberId.toString();
+        String sellerUuid = sellerId.toString();
+        String productUuid = request.getProductId().toString();
+        return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
+                .map((room) -> toCreateResponseIfReusable(room, sellerUuid))
+                .orElseGet(() -> createNewChatRoom(productUuid, buyerUuid, sellerUuid));
+    }
+
+    public ChatRoomCreateResponse getChatRoom(UUID chatRoomId, UUID memberId) {
+        ChatRoom room = chatRoomRepository.findByRoomUuid(chatRoomId.toString())
+                .orElseThrow(() -> new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+        if (!room.isActiveParticipant(memberId.toString())) {
+            throw new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER);
+        }
+        return toCreateResponse(room);
     }
 
     public ChatRoomLeaveResponse leaveChatRoom(UUID chatRoomId, UUID memberId) {
