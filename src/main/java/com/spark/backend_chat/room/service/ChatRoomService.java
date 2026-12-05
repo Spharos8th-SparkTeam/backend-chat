@@ -67,6 +67,15 @@ public class ChatRoomService {
                 .orElseGet(() -> createNewChatRoom(productUuid, buyerUuid, sellerUuid));
     }
 
+    public ChatRoomCreateResponse getChatRoom(UUID chatRoomId, UUID memberId) {
+        ChatRoom room = chatRoomRepository.findByRoomUuid(chatRoomId.toString())
+                .orElseThrow(() -> new BusinessException(ErrorCode.CHAT_ROOM_NOT_FOUND));
+        if (!room.isActiveParticipant(memberId.toString())) {
+            throw new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER);
+        }
+        return toCreateResponse(room);
+    }
+
     public ChatRoomLeaveResponse leaveChatRoom(UUID chatRoomId, UUID memberId) {
         String roomUuid = chatRoomId.toString();
         String memberUuid = memberId.toString();
