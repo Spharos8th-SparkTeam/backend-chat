@@ -1,7 +1,6 @@
 package com.spark.backend_chat.message.controller;
 
-import com.spark.backend_chat.common.error.BusinessException;
-import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.common.auth.LoginMember;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
 import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
@@ -31,6 +30,7 @@ import java.util.UUID;
 public class MessageController {
 
     private final MessageService messageService;
+    private final LoginMember loginMember;
 
     @Operation(summary = "메시지 목록 조회")
     @GetMapping("/{chatRoomId}/messages")
@@ -38,7 +38,7 @@ public class MessageController {
             @PathVariable UUID chatRoomId,
             @RequestHeader("X-Member-UUID") UUID memberId
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(messageService.getMessages(chatRoomId, memberId));
     }
 
@@ -49,7 +49,7 @@ public class MessageController {
             @RequestHeader("X-Member-UUID") UUID memberId,
             @Valid @RequestBody MessageSendRequest request
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(messageService.sendMessage(chatRoomId, memberId, request));
     }
 
@@ -60,7 +60,7 @@ public class MessageController {
             @RequestHeader("X-Member-UUID") UUID memberId,
             @Valid @RequestBody SystemMessageCreateRequest request
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(messageService.createSystemMessage(chatRoomId, memberId, request));
     }
 
@@ -71,13 +71,8 @@ public class MessageController {
             @RequestHeader("X-Member-UUID") UUID memberId,
             @Valid @RequestBody MessageTranslateRequest request
     ) {
-        validateMemberId(memberId);
+        loginMember.requireMatching(memberId);
         return ResponseEntity.ok(messageService.translateMessage(messageId, memberId, request));
     }
 
-    private void validateMemberId(UUID memberId) {
-        if (memberId == null) {
-            throw new BusinessException(ErrorCode.MISSING_MEMBER_UUID);
-        }
-    }
 }
