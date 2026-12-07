@@ -41,6 +41,16 @@ public class ChatRoomController {
         return ResponseEntity.ok(chatRoomService.getChatRooms(memberId));
     }
 
+    @Operation(summary = "채팅방 조회")
+    @GetMapping("/{chatRoomId}")
+    public ResponseEntity<ChatRoomCreateResponse> getChatRoom(
+            @PathVariable UUID chatRoomId,
+            @RequestHeader("X-Member-UUID") UUID memberId
+    ) {
+        loginMember.requireMatching(memberId);
+        return ResponseEntity.ok(chatRoomService.getChatRoom(chatRoomId, memberId));
+    }
+
     @Operation(summary = "채팅방 생성")
     @PostMapping
     public ResponseEntity<ChatRoomCreateResponse> createChatRoom(

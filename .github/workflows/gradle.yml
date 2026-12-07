@@ -70,6 +70,8 @@ jobs:
             -e "MONGODB_URI=$env:MONGODB_URI" `
             -e SERVER_PORT=8085 `
             -e SPRING_PROFILES_ACTIVE=dev `
+            -e EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/ `
+            -e EUREKA_INSTANCE_PREFER_IP_ADDRESS=true `
             $image
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $running = docker inspect -f "{{.State.Running}}" chat-service
@@ -125,6 +127,8 @@ jobs:
               -e MONGODB_URI \
               -e SERVER_PORT=8085 \
               -e SPRING_PROFILES_ACTIVE=prod \
+              -e EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/ \
+              -e EUREKA_INSTANCE_PREFER_IP_ADDRESS=true \
               "$IMAGE"
             test "$(docker inspect -f '{{.State.Running}}' chat-service)" = true
             docker ps --filter "name=^/chat-service$"

@@ -124,6 +124,14 @@ public class MessageService {
         if (!isPurchaseSystemCode(request.getSystemCode())) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
+        ChatMessage existing = messageRepository.findByPurchaseUuid(request.getPurchaseId().toString()).stream()
+                .filter(message -> message.getSystemCode() == request.getSystemCode()
+                        && room.getRoomUuid().equals(message.getRoomUuid()))
+                .findFirst()
+                .orElse(null);
+        if (existing != null) {
+            return toResponse(existing);
+        }
 
         String memberUuid = memberId.toString();
         Instant now = Instant.now();

@@ -3,7 +3,7 @@
 > 회원 식별은 Gateway 연동 전 `X-Member-UUID` 헤더로 받는다.
 > JWT 검증은 Gateway 책임이며 본 서비스에 Security/JWT를 두지 않는다.
 > 공식 API 시트에는 채팅 구분의 req/res가 아직 없다. 아래 URI는 기능명세서(No.23~25)와 Gateway 경로(`/api/v1/chats/**`)에 맞춘 **잠정 정의**다.
-> 채팅방 목록·나가기·읽음, 메시지 조회·전송·시스템 메시지는 연동됨. 생성은 상품 판매자 검증 전 stub. 번역은 stub이다.
+> 채팅방 생성·목록·나가기·읽음, 메시지 조회·전송·시스템 메시지는 연동됨. 번역은 stub이다.
 
 | 요구사항 이름 | HTTP 메소드 | Version | URI | req | res | 비고 |
 |---|---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 
 | 연동 | Method | Path | 비고 |
 |---|---|---|---|
-| ❌ 개발중 | POST | `/api/v1/chats` | stub: `FEATURE_NOT_READY(501, 5100)` — 상품 실판매자 검증 연동 후 오픈 |
+| ✅ 가능 | POST | `/api/v1/chats` | 상품 상세의 판매자 UUID가 sellerId와 같을 때만 생성. 같은 상품·구매자는 기존 방 반환 |
 | ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. `unreadCount` 포함 |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/read` | 내 unread를 0으로 |
@@ -34,8 +34,7 @@
 ## stub / 구현 동작
 
 - 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환. `unreadCount`는 요청자 기준
-- 채팅방 생성: `FEATURE_NOT_READY(501, 5100)` (상품 서비스 실판매자 검증 연동 전 비공개)
-  - 내부 생성/재사용 로직(퇴장·seller 불일치 거절 등)은 유지. 연동 후 공개 예정
+- 채팅방 생성: `GET /api/v1/products/{productUuid}`의 판매자 UUID가 `sellerId`와 같고, 요청자가 그 판매자가 아닐 때만 생성. 같은 상품·구매자 방은 재사용. 판매자 불일치는 `INVALID_REQUEST(400, 4002)`. 상품 조회 실패는 `PRODUCT_LOOKUP_FAILED(502, 5020)`. 나간 구매자의 재생성은 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
 - 채팅방 읽음: 요청자 `unread_count`만 0
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
@@ -49,10 +48,10 @@
 |---|---|
 | 환경 설정 | 완료 |
 | 기능·API 문서 반영 | 완료 |
-| API 골격 / stub | 생성·번역 stub |
+| API 골격 / stub | 번역 stub |
 | MongoDB Document | 완료 |
 | 채팅방 목록·나가기 | 완료 |
-| 채팅방 생성 | 개발중 (상품 판매자 검증 연동 후) |
+| 채팅방 생성 | 완료 (상품 판매자 UUID 일치 확인) |
 | 메시지 조회·전송 | 완료 |
 | 읽음·안 읽은 수 | 완료 |
 | 시스템 메시지·전송 경고 | 완료 |

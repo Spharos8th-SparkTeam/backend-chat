@@ -7,3 +7,15 @@ spring:
     name: backend-chat
   mongodb:
     uri: ${MONGODB_URI}
+
+clients:
+  product-base-url: ${PRODUCT_BASE_URL:http://backend-product}
+
+eureka:
+  client:
+    register-with-eureka: true
+    fetch-registry: true
+    service-url:
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true

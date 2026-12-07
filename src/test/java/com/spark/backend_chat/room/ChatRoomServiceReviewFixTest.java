@@ -1,7 +1,9 @@
 package com.spark.backend_chat.room;
 
+import com.spark.backend_chat.common.client.ProductClient;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
 import com.spark.backend_chat.room.dto.request.ChatRoomCreateRequest;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -32,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
 
 @SpringBootTest
@@ -42,6 +46,9 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
 
     @MockitoSpyBean
     private ChatRoomRepository chatRoomRepository;
+
+    @MockitoBean
+    private ProductClient productClient;
 
     @Autowired
     private MongoTemplate mongoTemplate;
@@ -60,18 +67,86 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     }
 
     @Test
-    void createChatRoom_isFeatureNotReady() throws Exception {
+    void createChatRoom_storesRoomWhenSellerMatches() throws Exception {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
+        when(productClient.getSellerId(productId)).thenReturn(sellerId);
 
-        assertThatThrownBy(() -> chatRoomService.createChatRoom(
-                buyerId,
-                createRequest(productId, sellerId)
-        ))
+        ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        assertThat(created.getBuyerId()).isEqualTo(buyerId);
+        assertThat(created.getSellerId()).isEqualTo(sellerId);
+        assertThat(created.getProductId()).isEqualTo(productId);
+        assertThat(chatRoomRepository.findByRoomUuid(created.getChatRoomId().toString())).isPresent();
+    }
+
+    @Test
+    void createChatRoom_reusesExistingRoom() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+
+        ChatRoomCreateResponse first = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+        ChatRoomCreateResponse second = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        assertThat(second.getChatRoomId()).isEqualTo(first.getChatRoomId());
+    }
+
+    @Test
+    void createChatRoom_rejectsSellerMismatch() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        when(productClient.getSellerId(productId)).thenReturn(UUID.randomUUID());
+
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
                 .isInstanceOf(BusinessException.class)
                 .extracting((ex) -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.FEATURE_NOT_READY);
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+        assertThat(chatRoomRepository.findByProductUuidAndBuyerUuid(productId.toString(), buyerId.toString())).isEmpty();
+    }
+
+    @Test
+    void createChatRoom_rejectsSelfChat() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = buyerId;
+        productId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+    }
+
+    @Test
+    void createChatRoom_rejectsWhenProductLookupFails() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        when(productClient.getSellerId(productId)).thenThrow(new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED));
+
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.PRODUCT_LOOKUP_FAILED);
+        assertThat(chatRoomRepository.findByProductUuidAndBuyerUuid(productId.toString(), buyerId.toString())).isEmpty();
+    }
+
+    @Test
+    void createChatRoom_rejectsBuyerWhoAlreadyLeft() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+        ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+        chatRoomService.leaveChatRoom(created.getChatRoomId(), buyerId);
+
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
+                .isInstanceOf(BusinessException.class)
+                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
     }
 
     @Test
