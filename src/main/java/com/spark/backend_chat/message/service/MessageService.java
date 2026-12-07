@@ -15,6 +15,7 @@ import com.spark.backend_chat.message.enums.SenderRole;
 import com.spark.backend_chat.message.enums.SystemCode;
 import com.spark.backend_chat.message.enums.WarningCode;
 import com.spark.backend_chat.message.support.ChatWarningDetector;
+import com.spark.backend_chat.message.websocket.ChatMessageBroadcaster;
 import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
@@ -56,6 +57,7 @@ public class MessageService {
     private final ChatRoomRepository chatRoomRepository;
     private final MessageRepository messageRepository;
     private final MongoTemplate mongoTemplate;
+    private final ChatMessageBroadcaster chatMessageBroadcaster;
 
     public List<MessageResponse> getMessages(UUID chatRoomId, UUID memberId) {
         ChatRoom room = requireActiveRoom(chatRoomId, memberId);
@@ -112,7 +114,9 @@ public class MessageService {
         }
         appendWarningOrCompensate(room.getRoomUuid(), memberUuid, body, now, saved, beforeReserve);
         log.info("메시지 전송. roomUuid={}, messageUuid={}", room.getRoomUuid(), saved.getMessageUuid());
-        return toResponse(saved);
+        MessageResponse response = toResponse(saved);
+        chatMessageBroadcaster.publish(response);
+        return response;
     }
 
     public MessageResponse createSystemMessage(
@@ -160,7 +164,9 @@ public class MessageService {
                 request.getSystemCode(),
                 request.getPurchaseId()
         );
-        return toResponse(saved);
+        MessageResponse response = toResponse(saved);
+        chatMessageBroadcaster.publish(response);
+        return response;
     }
 
     public MessageTranslateResponse translateMessage(
@@ -489,6 +495,7 @@ public class MessageService {
             compensateFailedSend(roomUuid, senderUuid, saved, true, true, beforeReserve, sentAt);
             throw ex;
         }
+        chatMessageBroadcaster.publish(toResponse(warningSaved));
     }
 
     private boolean isPurchaseSystemCode(SystemCode systemCode) {
