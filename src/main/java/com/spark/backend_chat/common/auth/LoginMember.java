@@ -10,6 +10,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.crypto.SecretKey;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -23,8 +24,18 @@ public class LoginMember {
 	private final SecretKey internalKey;
 
 	public LoginMember(Environment environment) {
-		String secret = environment.getProperty("GATEWAY_INTERNAL_TOKEN_SECRET", LOCAL_INTERNAL_SECRET);
+		String secret = environment.getProperty("GATEWAY_INTERNAL_TOKEN_SECRET");
+		if (secret == null || secret.isBlank()) {
+			if (requiresDeployedSecret(environment.getActiveProfiles())) {
+				throw new IllegalStateException("GATEWAY_INTERNAL_TOKEN_SECRET is required");
+			}
+			secret = LOCAL_INTERNAL_SECRET;
+		}
 		this.internalKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(secret.trim()));
+	}
+
+	private static boolean requiresDeployedSecret(String[] profiles) {
+		return Arrays.stream(profiles).anyMatch(profile -> "prod".equals(profile) || "dev".equals(profile));
 	}
 
 	public UUID requireMatching(UUID requestedMemberId) {
