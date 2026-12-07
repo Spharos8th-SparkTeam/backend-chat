@@ -112,10 +112,20 @@ public class MessageService {
             );
             throw ex;
         }
-        appendWarningOrCompensate(room.getRoomUuid(), memberUuid, body, now, saved, beforeReserve);
+        MessageResponse warning = appendWarningOrCompensate(
+                room.getRoomUuid(),
+                memberUuid,
+                body,
+                now,
+                saved,
+                beforeReserve
+        );
         log.info("메시지 전송. roomUuid={}, messageUuid={}", room.getRoomUuid(), saved.getMessageUuid());
         MessageResponse response = toResponse(saved);
-        chatMessageBroadcaster.publish(response);
+        publishQuietly(response);
+        if (warning != null) {
+            publishQuietly(warning);
+        }
         return response;
     }
 
@@ -165,7 +175,7 @@ public class MessageService {
                 request.getPurchaseId()
         );
         MessageResponse response = toResponse(saved);
-        chatMessageBroadcaster.publish(response);
+        publishQuietly(response);
         return response;
     }
 
@@ -460,7 +470,7 @@ public class MessageService {
         return video ? MessageType.VIDEO : MessageType.IMAGE;
     }
 
-    private void appendWarningOrCompensate(
+    private MessageResponse appendWarningOrCompensate(
             String roomUuid,
             String senderUuid,
             String body,
@@ -470,7 +480,7 @@ public class MessageService {
     ) {
         WarningCode warningCode = ChatWarningDetector.detect(body);
         if (warningCode == null) {
-            return;
+            return null;
         }
         Instant warningAt = sentAt.plusMillis(1);
         String warningBody = warningBody(warningCode);
@@ -495,7 +505,15 @@ public class MessageService {
             compensateFailedSend(roomUuid, senderUuid, saved, true, true, beforeReserve, sentAt);
             throw ex;
         }
-        chatMessageBroadcaster.publish(toResponse(warningSaved));
+        return toResponse(warningSaved);
+    }
+
+    private void publishQuietly(MessageResponse message) {
+        try {
+            chatMessageBroadcaster.publish(message);
+        } catch (RuntimeException exception) {
+            log.warn("채팅 메시지 푸시에 실패. messageId={}", message.getMessageId(), exception);
+        }
     }
 
     private boolean isPurchaseSystemCode(SystemCode systemCode) {

@@ -42,12 +42,16 @@ jobs:
           MONGODB_URI: ${{ secrets.MONGODB_URI_DEV }}
           GATEWAY_INTERNAL_TOKEN_SECRET: ${{ secrets.GATEWAY_INTERNAL_TOKEN_SECRET_DEV }}
           JWT_SECRET_BASE64: ${{ secrets.JWT_SECRET_BASE64 }}
+          JWT_ISSUER: ${{ secrets.JWT_ISSUER_DEV }}
+          JWT_AUDIENCE: ${{ secrets.JWT_AUDIENCE_DEV }}
         run: |
           $ErrorActionPreference = "Continue"
           $PSNativeCommandUseErrorActionPreference = $false
           if ([string]::IsNullOrWhiteSpace($env:MONGODB_URI)) { exit 1 }
           if ([string]::IsNullOrWhiteSpace($env:GATEWAY_INTERNAL_TOKEN_SECRET)) { exit 1 }
           if ([string]::IsNullOrWhiteSpace($env:JWT_SECRET_BASE64)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_ISSUER)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_AUDIENCE)) { exit 1 }
           $image = "$env:DOCKER_USERNAME/chat-service:$env:IMAGE_TAG"
           docker pull $image
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -74,6 +78,8 @@ jobs:
             -e "MONGODB_URI=$env:MONGODB_URI" `
             -e "GATEWAY_INTERNAL_TOKEN_SECRET=$env:GATEWAY_INTERNAL_TOKEN_SECRET" `
             -e "JWT_SECRET_BASE64=$env:JWT_SECRET_BASE64" `
+            -e "JWT_ISSUER=$env:JWT_ISSUER" `
+            -e "JWT_AUDIENCE=$env:JWT_AUDIENCE" `
             -e SERVER_PORT=8085 `
             -e SPRING_PROFILES_ACTIVE=dev `
             -e EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/ `
@@ -111,18 +117,22 @@ jobs:
           MONGODB_URI: ${{ secrets.MONGODB_URI_PROD }}
           GATEWAY_INTERNAL_TOKEN_SECRET: ${{ secrets.GATEWAY_INTERNAL_TOKEN_SECRET_PROD }}
           JWT_SECRET_BASE64: ${{ secrets.JWT_SECRET_BASE64_PROD }}
+          JWT_ISSUER: ${{ secrets.JWT_ISSUER_PROD }}
+          JWT_AUDIENCE: ${{ secrets.JWT_AUDIENCE_PROD }}
         with:
           host: ${{ secrets.HOST_EC2 }}
           username: ubuntu
           key: ${{ secrets.EC2_KEY }}
           port: 22
-          envs: DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,MONGODB_URI,GATEWAY_INTERNAL_TOKEN_SECRET,JWT_SECRET_BASE64
+          envs: DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,MONGODB_URI,GATEWAY_INTERNAL_TOKEN_SECRET,JWT_SECRET_BASE64,JWT_ISSUER,JWT_AUDIENCE
           script: |
             set -eu
             IMAGE="$DOCKER_USERNAME/chat-service:$IMAGE_TAG"
             : "${MONGODB_URI:?MongoDB URI missing}"
             : "${GATEWAY_INTERNAL_TOKEN_SECRET:?internal signing key missing}"
             : "${JWT_SECRET_BASE64:?JWT secret missing}"
+            : "${JWT_ISSUER:?JWT issuer missing}"
+            : "${JWT_AUDIENCE:?JWT audience missing}"
             echo "$DOCKER_PASSWORD" | docker login \
               -u "$DOCKER_USERNAME" \
               --password-stdin
@@ -137,6 +147,8 @@ jobs:
               -e MONGODB_URI \
               -e GATEWAY_INTERNAL_TOKEN_SECRET \
               -e JWT_SECRET_BASE64 \
+              -e JWT_ISSUER \
+              -e JWT_AUDIENCE \
               -e SERVER_PORT=8085 \
               -e SPRING_PROFILES_ACTIVE=prod \
               -e EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/ \

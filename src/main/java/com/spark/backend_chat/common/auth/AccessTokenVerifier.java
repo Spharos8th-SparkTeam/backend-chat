@@ -22,9 +22,10 @@ public class AccessTokenVerifier {
     private final String audience;
 
     public AccessTokenVerifier(Environment environment) {
+        boolean deployed = requiresDeployedSecret(environment.getActiveProfiles());
         String secret = environment.getProperty("JWT_SECRET_BASE64");
         if (secret == null || secret.isBlank()) {
-            if (requiresDeployedSecret(environment.getActiveProfiles())) {
+            if (deployed) {
                 throw new IllegalStateException("JWT_SECRET_BASE64 is required");
             }
             secret = LOCAL_ACCESS_SECRET;
@@ -36,6 +37,9 @@ public class AccessTokenVerifier {
         this.accessKey = Keys.hmacShaKeyFor(decoded);
         this.issuer = blankToNull(environment.getProperty("JWT_ISSUER"));
         this.audience = blankToNull(environment.getProperty("JWT_AUDIENCE"));
+        if (deployed && (this.issuer == null || this.audience == null)) {
+            throw new IllegalStateException("JWT_ISSUER and JWT_AUDIENCE are required");
+        }
     }
 
     public UUID verify(String token) {

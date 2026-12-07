@@ -5,10 +5,12 @@ import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
+import com.spark.backend_chat.message.dto.response.MessageResponse;
 import com.spark.backend_chat.message.enums.SystemCode;
 import com.spark.backend_chat.message.enums.WarningCode;
 import com.spark.backend_chat.message.repository.MessageRepository;
 import com.spark.backend_chat.message.service.MessageService;
+import com.spark.backend_chat.message.websocket.ChatMessageBroadcaster;
 import com.spark.backend_chat.support.MongoTestSupport;
 import com.spark.backend_chat.room.document.ChatParticipant;
 import com.spark.backend_chat.room.document.ChatRoom;
@@ -19,9 +21,11 @@ import com.spark.backend_chat.room.service.ChatRoomService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.bson.Document;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
@@ -37,6 +41,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @SpringBootTest
 class MessageServiceTest extends MongoTestSupport {
@@ -55,6 +63,9 @@ class MessageServiceTest extends MongoTestSupport {
 
     @Autowired
     private MongoTemplate mongoTemplate;
+
+    @MockitoSpyBean
+    private ChatMessageBroadcaster chatMessageBroadcaster;
 
     private String roomUuid;
 
@@ -407,6 +418,36 @@ class MessageServiceTest extends MongoTestSupport {
                 .updatedAt(now)
                 .build();
         return chatRoomRepository.save(room);
+    }
+
+    @Test
+    void warningIsPublishedAfterTheSavedMessage() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+
+        messageService.sendMessage(roomId, buyerId, request("계좌이체 해주세요", List.of()));
+
+        ArgumentCaptor<MessageResponse> published = ArgumentCaptor.forClass(MessageResponse.class);
+        verify(chatMessageBroadcaster, times(2)).publish(published.capture());
+        assertThat(published.getAllValues().get(0).getWarningCode()).isNull();
+        assertThat(published.getAllValues().get(0).getContent()).isEqualTo("계좌이체 해주세요");
+        assertThat(published.getAllValues().get(1).getWarningCode()).isEqualTo(WarningCode.EXTERNAL_PAYMENT);
+    }
+
+    @Test
+    void pushFailureKeepsTheSavedMessage() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        doThrow(new RuntimeException("push down")).when(chatMessageBroadcaster).publish(any());
+
+        MessageResponse saved = messageService.sendMessage(roomId, buyerId, request("안녕하세요", List.of()));
+
+        assertThat(saved.getMessageId()).isNotNull();
+        assertThat(messageService.getMessages(roomId, sellerId)).hasSize(1);
     }
 
     private void rememberFourRecentSends(UUID buyerId) {

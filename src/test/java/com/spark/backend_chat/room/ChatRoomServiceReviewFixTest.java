@@ -1,6 +1,7 @@
 package com.spark.backend_chat.room;
 
 import com.spark.backend_chat.common.client.ProductClient;
+import com.spark.backend_chat.message.websocket.RoomSubscriptionCloser;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.room.dto.response.ChatRoomCreateResponse;
@@ -35,6 +36,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
 
@@ -49,6 +51,9 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
 
     @MockitoBean
     private ProductClient productClient;
+
+    @MockitoSpyBean
+    private RoomSubscriptionCloser roomSubscriptionCloser;
 
     @Autowired
     private MongoTemplate mongoTemplate;
@@ -147,6 +152,19 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
                 .isInstanceOf(BusinessException.class)
                 .extracting((ex) -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
+    }
+
+    @Test
+    void leaveClosesRoomSubscriptions() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+        ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        chatRoomService.leaveChatRoom(created.getChatRoomId(), buyerId);
+
+        verify(roomSubscriptionCloser).close(created.getChatRoomId(), buyerId);
     }
 
     @Test
