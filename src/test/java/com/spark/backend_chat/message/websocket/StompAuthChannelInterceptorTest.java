@@ -40,8 +40,10 @@ class StompAuthChannelInterceptorTest {
     @BeforeEach
     void setUp() {
         chatRoomRepository = mock(ChatRoomRepository.class);
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("JWT_SECRET_BASE64", SECRET);
         interceptor = new StompAuthChannelInterceptor(
-                new AccessTokenVerifier(new MockEnvironment()),
+                new AccessTokenVerifier(environment),
                 chatRoomRepository
         );
     }

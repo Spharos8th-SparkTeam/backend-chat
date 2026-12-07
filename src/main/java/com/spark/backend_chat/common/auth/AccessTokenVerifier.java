@@ -15,8 +15,6 @@ import java.util.UUID;
 @Component
 public class AccessTokenVerifier {
 
-    private static final String LOCAL_ACCESS_SECRET = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
-
     private final SecretKey accessKey;
     private final String issuer;
     private final String audience;
@@ -25,10 +23,7 @@ public class AccessTokenVerifier {
         boolean deployed = requiresDeployedSecret(environment.getActiveProfiles());
         String secret = environment.getProperty("JWT_SECRET_BASE64");
         if (secret == null || secret.isBlank()) {
-            if (deployed) {
-                throw new IllegalStateException("JWT_SECRET_BASE64 is required");
-            }
-            secret = LOCAL_ACCESS_SECRET;
+            throw new IllegalStateException("JWT_SECRET_BASE64 is required");
         }
         byte[] decoded = Base64.getDecoder().decode(secret.trim());
         if (decoded.length < 32) {
