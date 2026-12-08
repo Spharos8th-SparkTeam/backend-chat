@@ -2,6 +2,9 @@ GATEWAY_INTERNAL_TOKEN_SECRET: ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=
 
 clients:
   product-base-url: http://backend-product
+  google-translate:
+    base-url: https://translation.googleapis.com
+    api-key: test-google-translate-api-key
 
 eureka:
   client:

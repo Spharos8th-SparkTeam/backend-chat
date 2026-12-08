@@ -1,9 +1,11 @@
 package com.spark.backend_chat.message.service;
 
+import com.spark.backend_chat.common.client.TranslationClient;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.document.MessageMedia;
+import com.spark.backend_chat.message.document.MessageTranslation;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
 import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
@@ -49,6 +51,7 @@ public class MessageService {
     private static final int SEND_BURST_LIMIT = 5;
     private static final int SEND_LOCK_SECONDS = 10;
     private static final int PREVIEW_MAX_LENGTH = 100;
+    private static final String TRANSLATION_PROVIDER = "google";
 
     // 테스트에서 방 갱신 실패 후 카드와 안 읽은 수가 같이 되돌아가는지 확인할 때 사용
     private volatile boolean failRoomEffect;
@@ -56,6 +59,7 @@ public class MessageService {
     private final ChatRoomRepository chatRoomRepository;
     private final MessageRepository messageRepository;
     private final MongoTemplate mongoTemplate;
+    private final TranslationClient translationClient;
 
     public List<MessageResponse> getMessages(UUID chatRoomId, UUID memberId) {
         ChatRoom room = requireActiveRoom(chatRoomId, memberId);
@@ -168,7 +172,87 @@ public class MessageService {
             UUID memberId,
             MessageTranslateRequest request
     ) {
-        throw new BusinessException(ErrorCode.FEATURE_NOT_READY);
+        String targetLanguage = normalizeTargetLanguage(request.getTargetLanguage());
+        ChatMessage message = messageRepository.findByMessageUuid(messageId.toString())
+                .orElseThrow(() -> new BusinessException(ErrorCode.MESSAGE_NOT_FOUND));
+        requireActiveRoom(UUID.fromString(message.getRoomUuid()), memberId);
+
+        String body = normalizeBody(message.getBody());
+        if (body == null) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
+        MessageTranslation cached = findCachedTranslation(message, targetLanguage);
+        if (cached != null) {
+            return toTranslateResponse(messageId, targetLanguage, cached.getText());
+        }
+
+        String translated = translationClient.translate(body, targetLanguage);
+        Instant translatedAt = Instant.now();
+        MessageTranslation stored = persistTranslation(message.getMessageUuid(), targetLanguage, translated, translatedAt);
+        return toTranslateResponse(messageId, targetLanguage, stored.getText());
+    }
+
+    private String normalizeTargetLanguage(String targetLanguage) {
+        if (targetLanguage == null || targetLanguage.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        String normalized = targetLanguage.trim().toLowerCase(Locale.ROOT);
+        if (!normalized.matches("^[a-z]{2}(-[a-z0-9]{2,8})*$")) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        return normalized;
+    }
+
+    private MessageTranslation findCachedTranslation(ChatMessage message, String targetLanguage) {
+        if (message.getTranslations() == null) {
+            return null;
+        }
+        return message.getTranslations().stream()
+                .filter(item -> targetLanguage.equalsIgnoreCase(item.getLanguage()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private MessageTranslation persistTranslation(
+            String messageUuid,
+            String targetLanguage,
+            String translatedText,
+            Instant translatedAt
+    ) {
+        MessageTranslation translation = MessageTranslation.builder()
+                .language(targetLanguage)
+                .text(translatedText)
+                .provider(TRANSLATION_PROVIDER)
+                .translatedAt(translatedAt)
+                .build();
+        // translations.language $ne 는 다른 언어가 있으면 잘못 매칭되므로 elemMatch 로 캐시 유무를 본다
+        Query query = Query.query(Criteria.where("message_uuid").is(messageUuid)
+                .and("translations").not().elemMatch(Criteria.where("language").is(targetLanguage)));
+        Update update = new Update().push("translations", translation);
+        var result = mongoTemplate.updateFirst(query, update, ChatMessage.class);
+        if (result.getModifiedCount() > 0) {
+            return translation;
+        }
+        ChatMessage latest = messageRepository.findByMessageUuid(messageUuid)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MESSAGE_NOT_FOUND));
+        MessageTranslation cached = findCachedTranslation(latest, targetLanguage);
+        if (cached != null) {
+            return cached;
+        }
+        throw new BusinessException(ErrorCode.TRANSLATION_FAILED);
+    }
+
+    private MessageTranslateResponse toTranslateResponse(
+            UUID messageId,
+            String targetLanguage,
+            String translatedContent
+    ) {
+        return MessageTranslateResponse.builder()
+                .messageId(messageId)
+                .targetLanguage(targetLanguage)
+                .translatedContent(translatedContent)
+                .build();
     }
 
     private ChatRoom requireActiveRoom(UUID chatRoomId, UUID memberId) {

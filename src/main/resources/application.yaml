@@ -10,6 +10,9 @@ spring:
 
 clients:
   product-base-url: ${PRODUCT_BASE_URL:http://backend-product}
+  google-translate:
+    base-url: ${GOOGLE_TRANSLATE_BASE_URL:https://translation.googleapis.com}
+    api-key: ${GOOGLE_TRANSLATE_API_KEY:}
 
 eureka:
   client:

@@ -15,6 +15,7 @@ public enum ErrorCode {
     CHAT_ROOM_ALREADY_LEFT(409, 4090, "이미 나간 채팅방입니다"),
     MESSAGE_SEND_LOCKED(429, 9000, "메시지 전송이 잠시 제한되었습니다"),
     PRODUCT_LOOKUP_FAILED(502, 5020, "상품 정보를 확인하지 못했습니다"),
+    TRANSLATION_FAILED(502, 5021, "메시지 번역에 실패했습니다"),
     FEATURE_NOT_READY(501, 5100, "DB 연동 전 단계입니다. 곧 제공됩니다"),
     INTERNAL_SERVER_ERROR(500, 5000, "서버 내부 오류입니다");
 
