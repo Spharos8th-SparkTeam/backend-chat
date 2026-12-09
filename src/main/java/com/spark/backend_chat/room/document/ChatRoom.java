@@ -10,6 +10,7 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +32,15 @@ public class ChatRoom {
 
     @Field("product_uuid")
     private String productUuid;
+
+    @Field("product_title")
+    private String productTitle;
+
+    @Field("product_price_amount")
+    private BigDecimal productPriceAmount;
+
+    @Field("product_thumbnail_key")
+    private String productThumbnailKey;
 
     @Field("buyer_uuid")
     private String buyerUuid;

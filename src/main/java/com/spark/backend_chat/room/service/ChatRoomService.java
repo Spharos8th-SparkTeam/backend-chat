@@ -1,6 +1,7 @@
 package com.spark.backend_chat.room.service;
 
 import com.spark.backend_chat.common.client.ProductClient;
+import com.spark.backend_chat.common.client.ProductSnapshot;
 import com.spark.backend_chat.message.websocket.RoomSubscriptionCloser;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
@@ -47,7 +48,7 @@ public class ChatRoomService {
                 .findByParticipantsMemberUuidAndLastMessageAtNotNullOrderByLastMessageAtDesc(memberUuid)
                 .stream()
                 .filter((room) -> room.isActiveParticipant(memberUuid))
-                .map((room) -> toSummaryResponse(room, memberUuid))
+                .map((room) -> toSummaryResponse(ensureProductSnapshot(room), memberUuid))
                 .toList();
     }
 
@@ -56,7 +57,8 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
 
-        UUID sellerId = productClient.getSellerId(request.getProductId());
+        ProductSnapshot product = productClient.getProduct(request.getProductId());
+        UUID sellerId = product.sellerId();
         if (!sellerId.equals(request.getSellerId()) || sellerId.equals(memberId)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
@@ -65,8 +67,8 @@ public class ChatRoomService {
         String sellerUuid = sellerId.toString();
         String productUuid = request.getProductId().toString();
         return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                .map((room) -> toCreateResponseIfReusable(room, sellerUuid))
-                .orElseGet(() -> createNewChatRoom(productUuid, buyerUuid, sellerUuid));
+                .map((room) -> toCreateResponseIfReusable(ensureProductSnapshot(room, product), sellerUuid))
+                .orElseGet(() -> createNewChatRoom(product, buyerUuid, sellerUuid));
     }
 
     public ChatRoomCreateResponse getChatRoom(UUID chatRoomId, UUID memberId) {
@@ -75,7 +77,7 @@ public class ChatRoomService {
         if (!room.isActiveParticipant(memberId.toString())) {
             throw new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER);
         }
-        return toCreateResponse(room);
+        return toCreateResponse(ensureProductSnapshot(room));
     }
 
     public ChatRoomLeaveResponse leaveChatRoom(UUID chatRoomId, UUID memberId) {
@@ -111,14 +113,18 @@ public class ChatRoomService {
     }
 
     private ChatRoomCreateResponse createNewChatRoom(
-            String productUuid,
+            ProductSnapshot product,
             String buyerUuid,
             String sellerUuid
     ) {
         Instant now = Instant.now();
+        String productUuid = product.productId().toString();
         ChatRoom room = ChatRoom.builder()
                 .roomUuid(UUID.randomUUID().toString())
                 .productUuid(productUuid)
+                .productTitle(product.title())
+                .productPriceAmount(product.price())
+                .productThumbnailKey(product.thumbnailFileName())
                 .buyerUuid(buyerUuid)
                 .sellerUuid(sellerUuid)
                 .status(ChatRoomStatus.OPEN)
@@ -150,9 +156,52 @@ public class ChatRoomService {
         } catch (DuplicateKeyException ex) {
             // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환 (퇴장·판매자 일치 검증)
             return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
-                    .map((existing) -> toCreateResponseIfReusable(existing, sellerUuid))
+                    .map((existing) -> toCreateResponseIfReusable(ensureProductSnapshot(existing, product), sellerUuid))
                     .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
         }
+    }
+
+    private ChatRoom ensureProductSnapshot(ChatRoom room) {
+        if (hasProductSnapshot(room)) {
+            return room;
+        }
+        try {
+            ProductSnapshot product = productClient.getProduct(UUID.fromString(room.getProductUuid()));
+            return ensureProductSnapshot(room, product);
+        } catch (BusinessException ex) {
+            // 목록/조회에서 옛 방 backfill 실패 시 카드만 비우고 방 자체는 유지
+            if (ex.getErrorCode() == ErrorCode.PRODUCT_LOOKUP_FAILED) {
+                log.warn("채팅방 상품 스냅샷 backfill 실패. roomUuid={}, productUuid={}",
+                        room.getRoomUuid(), room.getProductUuid());
+                return room;
+            }
+            throw ex;
+        }
+    }
+
+    private ChatRoom ensureProductSnapshot(ChatRoom room, ProductSnapshot product) {
+        if (hasProductSnapshot(room)) {
+            return room;
+        }
+        Instant now = Instant.now();
+        Query query = new Query(Criteria.where("room_uuid").is(room.getRoomUuid()));
+        Update update = new Update()
+                .set("product_title", product.title())
+                .set("product_price_amount", product.price())
+                .set("product_thumbnail_key", product.thumbnailFileName())
+                .set("updated_at", now);
+        mongoTemplate.updateFirst(query, update, ChatRoom.class);
+
+        room.setProductTitle(product.title());
+        room.setProductPriceAmount(product.price());
+        room.setProductThumbnailKey(product.thumbnailFileName());
+        room.setUpdatedAt(now);
+        return room;
+    }
+
+    private boolean hasProductSnapshot(ChatRoom room) {
+        return room.getProductTitle() != null && !room.getProductTitle().isBlank()
+                && room.getProductPriceAmount() != null;
     }
 
     private ChatRoomCreateResponse toCreateResponseIfReusable(ChatRoom room, String sellerUuid) {
@@ -172,6 +221,9 @@ public class ChatRoomService {
                 .productId(UUID.fromString(room.getProductUuid()))
                 .sellerId(UUID.fromString(room.getSellerUuid()))
                 .buyerId(UUID.fromString(room.getBuyerUuid()))
+                .productTitle(room.getProductTitle())
+                .productPrice(room.getProductPriceAmount())
+                .productThumbnailKey(room.getProductThumbnailKey())
                 .build();
     }
 
@@ -184,6 +236,9 @@ public class ChatRoomService {
                 .chatRoomId(UUID.fromString(room.getRoomUuid()))
                 .productId(UUID.fromString(room.getProductUuid()))
                 .counterpartMemberId(UUID.fromString(counterpartUuid))
+                .productTitle(room.getProductTitle())
+                .productPrice(room.getProductPriceAmount())
+                .productThumbnailKey(room.getProductThumbnailKey())
                 .lastMessagePreview(room.getLastMessagePreview())
                 .lastMessageAt(toLocalDateTime(room.getLastMessageAt()))
                 .unreadCount(unreadCountOf(room, memberUuid))

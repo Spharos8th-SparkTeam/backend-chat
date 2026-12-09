@@ -7,8 +7,9 @@
 
 | 요구사항 이름 | HTTP 메소드 | Version | URI | req | res | 비고 |
 |---|---|---|---|---|---|---|
-| 채팅방 목록 조회 | GET | /api/v1 | /chats | Header: X-Member-UUID | ChatRoomSummaryResponse[] | 메시지 없는 방은 미노출 |
-| 채팅방 생성 | POST | /api/v1 | /chats | Header: X-Member-UUID<br>body: productId, sellerId | ChatRoomCreateResponse | 상품글 채팅하기, 1:1 |
+| 채팅방 목록 조회 | GET | /api/v1 | /chats | Header: X-Member-UUID | ChatRoomSummaryResponse[] | 메시지 없는 방은 미노출. productTitle/productPrice/productThumbnailKey 포함 |
+| 채팅방 생성 | POST | /api/v1 | /chats | Header: X-Member-UUID<br>body: productId, sellerId | ChatRoomCreateResponse | 상품글 채팅하기, 1:1. 생성 시 상품 스냅샷 저장 |
+| 채팅방 단건 조회 | GET | /api/v1 | /chats/{chatRoomId} | Header: X-Member-UUID | ChatRoomCreateResponse | productId/sellerId/buyerId + 상품 스냅샷 |
 | 채팅방 나가기 | POST | /api/v1 | /chats/{chatRoomId}/leave | Header: X-Member-UUID | ChatRoomLeaveResponse | soft delete |
 | 채팅방 읽음 처리 | POST | /api/v1 | /chats/{chatRoomId}/read | Header: X-Member-UUID | ChatRoomReadResponse | 요청자 unread_count를 0으로 |
 | 메시지 목록 조회 | GET | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID | MessageResponse[] | systemCode, warningCode, purchaseId 포함 |
@@ -22,8 +23,9 @@
 
 | 연동 | Method | Path | 비고 |
 |---|---|---|---|
-| ✅ 가능 | POST | `/api/v1/chats` | 상품 상세의 판매자 UUID가 sellerId와 같을 때만 생성. 같은 상품·구매자는 기존 방 반환 |
-| ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. `unreadCount` 포함 |
+| ✅ 가능 | POST | `/api/v1/chats` | 상품 상세의 판매자 UUID가 sellerId와 같을 때만 생성. 같은 상품·구매자는 기존 방 반환. 응답에 `productTitle`/`productPrice`/`productThumbnailKey` |
+| ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. `unreadCount` + 상품 스냅샷 포함 |
+| ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}` | 단건. 구매 검증용 UUID + 상품 스냅샷. 스냅샷 없으면 상품 API로 1회 backfill |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/read` | 내 unread를 0으로 |
 | ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}/messages` | 참여자만. 채팅 Mongo `messages` |
@@ -34,8 +36,9 @@
 
 ## stub / 구현 동작
 
-- 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환. `unreadCount`는 요청자 기준
-- 채팅방 생성: `GET /api/v1/products/{productUuid}`의 판매자 UUID가 `sellerId`와 같고, 요청자가 그 판매자가 아닐 때만 생성. 같은 상품·구매자 방은 재사용. 판매자 불일치는 `INVALID_REQUEST(400, 4002)`. 상품 조회 실패는 `PRODUCT_LOOKUP_FAILED(502, 5020)`. 나간 구매자의 재생성은 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
+- 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환. `unreadCount`는 요청자 기준. 상품 스냅샷이 비어 있으면 상품 API로 backfill 후 저장
+- 채팅방 생성: `GET /api/v1/products/{productUuid}`로 구매와 동일한 스냅샷(title/price/seller/thumbnail)을 받아 `sellerId` 검증 후 `chat_room`에 저장. 같은 상품·구매자 방은 재사용. thumbnail 없어도 생성 가능(null). 판매자 불일치는 `INVALID_REQUEST(400, 4002)`. 상품 조회 실패·필수 필드(title/price/seller) 누락은 `PRODUCT_LOOKUP_FAILED(502, 5020)`. 나간 구매자의 재생성은 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
+- 채팅방 단건: 활성 참여자만. 스냅샷 없으면 backfill. 기존 `productId`/`sellerId`/`buyerId` 필드는 유지(구매 서비스 하위호환)
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
 - 채팅방 읽음: 요청자 `unread_count`만 0
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
@@ -59,4 +62,5 @@
 | 시스템 메시지·전송 경고 | 완료 |
 | 메시지 번역 | 완료 (Google Cloud Translation) |
 | 실시간(WebSocket) | 완료 (방 구독, 저장 후 푸시) |
+| 상품 스냅샷(카드) | 완료 (생성 저장 + 조회 backfill) |
 | 미디어 | 이후 단계 |
