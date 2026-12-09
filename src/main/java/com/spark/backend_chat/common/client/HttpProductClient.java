@@ -2,11 +2,13 @@ package com.spark.backend_chat.common.client;
 
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.net.URI;
 import java.util.UUID;
 
 @Component
@@ -14,11 +16,29 @@ public class HttpProductClient implements ProductClient {
 
     private final RestClient restClient;
 
+    // absolute 로컬 URL(localhost/127.0.0.1)은 @LoadBalanced 가 host를 서비스명으로 해석한다.
+    // 그 외(http://backend-product 등)는 LoadBalanced Builder로 Eureka 해석을 유지한다.
     public HttpProductClient(
-            RestClient restClient,
-            @Value("${clients.product-base-url}") String baseUrl
-    ) {
-        this.restClient = restClient.mutate().baseUrl(baseUrl).build();
+            @Qualifier("loadBalancedRestClientBuilder") RestClient.Builder loadBalancedRestClientBuilder,
+            @Value("${clients.product-base-url}") String baseUrl) {
+        if (isDirectHostUrl(baseUrl)) {
+            this.restClient = RestClient.builder().baseUrl(baseUrl).build();
+        } else {
+            this.restClient = loadBalancedRestClientBuilder.baseUrl(baseUrl).build();
+        }
+    }
+
+    static boolean isDirectHostUrl(String baseUrl) {
+        try {
+            String host = URI.create(baseUrl).getHost();
+            if (host == null || host.isBlank()) {
+                return false;
+            }
+            String normalized = host.trim().toLowerCase();
+            return "localhost".equals(normalized) || "127.0.0.1".equals(normalized);
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            return false;
+        }
     }
 
     @Override

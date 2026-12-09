@@ -67,8 +67,14 @@ backend-chat
 | :--- | :--- |
 | `MONGODB_URI` | MongoDB 연결 URI |
 | `TEST_MONGODB_URI` | 테스트 전용 Mongo URI (미설정 시 `mongodb://localhost:27017/respark_chat_test`) |
-| `SPRING_PROFILES_ACTIVE` | Spring Profile |
+| `SPRING_PROFILES_ACTIVE` | Spring Profile. 로컬 Eureka 등록은 `local` (`application-local.yaml`) |
 | `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). `dev` 프로필 기본값과 운영은 `8085` |
+| `PRODUCT_BASE_URL` | 상품 서비스 base URL. 로컬은 `http://localhost:8080`, 서비스명은 `http://backend-product` |
+| `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` | Eureka 주소. 로컬은 `http://127.0.0.1:8761/eureka/` 권장(`localhost` LoadBalancer 이슈 회피) |
+| `JWT_SECRET_BASE64` | 회원 Access Token 검증용 HS256 Secret(Base64). 회원 서비스·Gateway와 동일해야 한다 |
+| `JWT_ISSUER` | Access Token iss |
+| `JWT_AUDIENCE` | Access Token aud |
+| `GATEWAY_INTERNAL_TOKEN_SECRET` | Gateway Internal Token Secret |
 | `GOOGLE_TRANSLATE_API_KEY` | Google Cloud Translation API 키. 없으면 번역 호출이 `TRANSLATION_FAILED` |
 
 > `gradlew test`는 개발 DB(`respark_chat`)가 아닌 테스트 URI를 사용한다. CI/로컬에서 Mongo를 제공하거나 `TEST_MONGODB_URI`로 주입한다.
