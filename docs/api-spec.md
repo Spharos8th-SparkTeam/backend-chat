@@ -29,7 +29,7 @@
 | ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}/messages` | 참여자만. 채팅 Mongo `messages` |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys. 1초 5회째 전송 후 10초 제한. 경고 문구면 시스템 경고 추가 |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/system-messages` | 구매 카드. body: `systemCode`, `purchaseId`, `content` |
-| ✅ 가능 | POST | `/api/v1/chats/messages/{messageId}/translate` | Google Translation. body: `targetLanguage`(예: `en`, `ko`, `ja`). 같은 언어는 메시지에 캐시 |
+| ✅ 가능 | POST | `/api/v1/chats/messages/{messageId}/translate` | Google Translation. body: `targetLanguage`(예: `en`, `ko`, `ceb`). 같은 언어는 캐시. 캐시 miss는 회원당 1초 5회 후 10초 제한. Google 키는 `x-goog-api-key` 헤더 |
 
 ## stub / 구현 동작
 
@@ -40,7 +40,7 @@
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
 - 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장
 - 시스템 메시지: 참여자가 `systemCode` + `purchaseId`로 구매 카드 저장. 상대 unread 증가
-- 메시지 번역: 참여자만 가능. 본문 없는(미디어만) 메시지는 `INVALID_REQUEST(400, 4002)`. 같은 `targetLanguage`는 `translations` 캐시를 반환. 최초 번역은 Google Cloud Translation Basic(v2) 호출 후 `provider=google`로 저장. API 키 누락·외부 실패는 `TRANSLATION_FAILED(502, 5021)`
+- 메시지 번역: 참여자만 가능. 본문 없는(미디어만) 메시지는 `INVALID_REQUEST(400, 4002)`. 같은 `targetLanguage`는 `translations` 캐시를 반환. 캐시 miss 시 Google Cloud Translation Basic(v2)를 `x-goog-api-key` 헤더로 호출하고 `provider=google`로 저장. 같은 메시지·언어의 동시 요청은 in-flight 결과를 공유한다. 회원당 최근 1초 Google 호출 시도 5회면 `TRANSLATION_LOCKED(429, 9001)`로 10초 제한. API 키 누락·외부 실패는 `TRANSLATION_FAILED(502, 5021)`. 언어 코드는 `en`, `ceb`처럼 2~3글자(+옵션 지역) 허용
 
 ## 진행 상태
 

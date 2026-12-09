@@ -42,6 +42,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -50,6 +53,8 @@ public class MessageService {
 
     private static final int SEND_BURST_LIMIT = 5;
     private static final int SEND_LOCK_SECONDS = 10;
+    private static final int TRANSLATE_BURST_LIMIT = 5;
+    private static final int TRANSLATE_LOCK_SECONDS = 10;
     private static final int PREVIEW_MAX_LENGTH = 100;
     private static final String TRANSLATION_PROVIDER = "google";
 
@@ -60,6 +65,8 @@ public class MessageService {
     private final MessageRepository messageRepository;
     private final MongoTemplate mongoTemplate;
     private final TranslationClient translationClient;
+    private final ConcurrentHashMap<String, CompletableFuture<String>> inFlightTranslations = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, TranslateRateWindow> translateRateWindows = new ConcurrentHashMap<>();
 
     public List<MessageResponse> getMessages(UUID chatRoomId, UUID memberId) {
         ChatRoom room = requireActiveRoom(chatRoomId, memberId);
@@ -187,10 +194,109 @@ public class MessageService {
             return toTranslateResponse(messageId, targetLanguage, cached.getText());
         }
 
-        String translated = translationClient.translate(body, targetLanguage);
-        Instant translatedAt = Instant.now();
-        MessageTranslation stored = persistTranslation(message.getMessageUuid(), targetLanguage, translated, translatedAt);
-        return toTranslateResponse(messageId, targetLanguage, stored.getText());
+        String translated = translateWithSharedFlight(message, body, targetLanguage, memberId);
+        return toTranslateResponse(messageId, targetLanguage, translated);
+    }
+
+    private String translateWithSharedFlight(
+            ChatMessage message,
+            String body,
+            String targetLanguage,
+            UUID memberId
+    ) {
+        String flightKey = message.getMessageUuid() + "|" + targetLanguage;
+        CompletableFuture<String> created = new CompletableFuture<>();
+        CompletableFuture<String> existing = inFlightTranslations.putIfAbsent(flightKey, created);
+        if (existing != null) {
+            return awaitTranslation(existing);
+        }
+        try {
+            reserveTranslateSlot(memberId);
+            // 대기 중에 다른 요청이 캐시를 채웠을 수 있다
+            ChatMessage latest = messageRepository.findByMessageUuid(message.getMessageUuid())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.MESSAGE_NOT_FOUND));
+            MessageTranslation cached = findCachedTranslation(latest, targetLanguage);
+            if (cached != null) {
+                created.complete(cached.getText());
+                return cached.getText();
+            }
+            String translated = translationClient.translate(body, targetLanguage);
+            MessageTranslation stored = persistTranslation(
+                    message.getMessageUuid(),
+                    targetLanguage,
+                    translated,
+                    Instant.now()
+            );
+            created.complete(stored.getText());
+            return stored.getText();
+        } catch (RuntimeException exception) {
+            created.completeExceptionally(exception);
+            throw exception;
+        } finally {
+            inFlightTranslations.remove(flightKey, created);
+        }
+    }
+
+    private String awaitTranslation(CompletableFuture<String> future) {
+        try {
+            return future.join();
+        } catch (CompletionException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof BusinessException businessException) {
+                throw businessException;
+            }
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new BusinessException(ErrorCode.TRANSLATION_FAILED);
+        }
+    }
+
+    private void reserveTranslateSlot(UUID memberId) {
+        Instant now = Instant.now();
+        String key = memberId.toString();
+        while (true) {
+            TranslateRateWindow current = translateRateWindows.get(key);
+            if (current != null
+                    && current.lockedUntil() != null
+                    && current.lockedUntil().isAfter(now)) {
+                throw new BusinessException(ErrorCode.TRANSLATION_LOCKED);
+            }
+            List<Instant> recent = current == null
+                    ? List.of()
+                    : current.recentAt().stream()
+                    .filter(at -> at.isAfter(now.minusSeconds(1)))
+                    .toList();
+            if (recent.size() >= TRANSLATE_BURST_LIMIT) {
+                TranslateRateWindow locked = new TranslateRateWindow(
+                        recent,
+                        now.plusSeconds(TRANSLATE_LOCK_SECONDS)
+                );
+                if (replaceTranslateWindow(key, current, locked)) {
+                    throw new BusinessException(ErrorCode.TRANSLATION_LOCKED);
+                }
+                continue;
+            }
+            List<Instant> nextRecent = new ArrayList<>(recent);
+            nextRecent.add(now);
+            Instant previousLock = current == null ? null : current.lockedUntil();
+            Instant nextLock = previousLock != null && previousLock.isAfter(now) ? previousLock : null;
+            TranslateRateWindow updated = new TranslateRateWindow(nextRecent, nextLock);
+            if (replaceTranslateWindow(key, current, updated)) {
+                return;
+            }
+        }
+    }
+
+    private boolean replaceTranslateWindow(
+            String key,
+            TranslateRateWindow expected,
+            TranslateRateWindow updated
+    ) {
+        if (expected == null) {
+            return translateRateWindows.putIfAbsent(key, updated) == null;
+        }
+        return translateRateWindows.replace(key, expected, updated);
     }
 
     private String normalizeTargetLanguage(String targetLanguage) {
@@ -198,10 +304,14 @@ public class MessageService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         String normalized = targetLanguage.trim().toLowerCase(Locale.ROOT);
-        if (!normalized.matches("^[a-z]{2}(-[a-z0-9]{2,8})*$")) {
+        // Google이 지원하는 ceb, fil 등 3글자 코드도 허용
+        if (!normalized.matches("^[a-z]{2,3}(-[a-z0-9]{2,8})*$")) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         return normalized;
+    }
+
+    private record TranslateRateWindow(List<Instant> recentAt, Instant lockedUntil) {
     }
 
     private MessageTranslation findCachedTranslation(ChatMessage message, String targetLanguage) {

@@ -14,6 +14,8 @@ import java.util.List;
 @Component
 public class HttpGoogleTranslationClient implements TranslationClient {
 
+    private static final String API_KEY_HEADER = "x-goog-api-key";
+
     private final RestClient restClient;
     private final String apiKey;
 
@@ -38,11 +40,10 @@ public class HttpGoogleTranslationClient implements TranslationClient {
             throw new BusinessException(ErrorCode.TRANSLATION_FAILED);
         }
         try {
+            // 키는 쿼리가 아니라 헤더로 보내 프록시/APM URL 로그에 남지 않게 한다
             GoogleTranslateResponse body = restClient.post()
-                    .uri(uriBuilder -> uriBuilder
-                            .path("/language/translate/v2")
-                            .queryParam("key", apiKey)
-                            .build())
+                    .uri("/language/translate/v2")
+                    .header(API_KEY_HEADER, apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new GoogleTranslateRequest(text, targetLanguage, "text"))
                     .retrieve()

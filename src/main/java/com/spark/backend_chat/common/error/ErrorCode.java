@@ -14,6 +14,7 @@ public enum ErrorCode {
     // 영구 퇴장한 구매자가 같은 상품으로 채팅방 생성을 다시 요청한 경우
     CHAT_ROOM_ALREADY_LEFT(409, 4090, "이미 나간 채팅방입니다"),
     MESSAGE_SEND_LOCKED(429, 9000, "메시지 전송이 잠시 제한되었습니다"),
+    TRANSLATION_LOCKED(429, 9001, "메시지 번역이 잠시 제한되었습니다"),
     PRODUCT_LOOKUP_FAILED(502, 5020, "상품 정보를 확인하지 못했습니다"),
     TRANSLATION_FAILED(502, 5021, "메시지 번역에 실패했습니다"),
     FEATURE_NOT_READY(501, 5100, "DB 연동 전 단계입니다. 곧 제공됩니다"),

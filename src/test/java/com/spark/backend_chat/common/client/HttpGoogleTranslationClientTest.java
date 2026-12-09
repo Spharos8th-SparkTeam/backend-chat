@@ -10,6 +10,7 @@ import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
@@ -18,11 +19,12 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class HttpGoogleTranslationClientTest {
 
     @Test
-    void translate_returnsTranslatedText() {
+    void translate_sendsApiKeyHeaderWithoutQuery() {
         RestClient.Builder builder = RestClient.builder().baseUrl("https://translation.googleapis.com");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://translation.googleapis.com/language/translate/v2?key=test-key"))
+        server.expect(requestTo("https://translation.googleapis.com/language/translate/v2"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(header("x-goog-api-key", "test-key"))
                 .andRespond(withSuccess(
                         "{\"data\":{\"translations\":[{\"translatedText\":\"Hello\",\"detectedSourceLanguage\":\"ko\"}]}}",
                         MediaType.APPLICATION_JSON
@@ -51,8 +53,9 @@ class HttpGoogleTranslationClientTest {
     void translate_mapsHttpError() {
         RestClient.Builder builder = RestClient.builder().baseUrl("https://translation.googleapis.com");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://translation.googleapis.com/language/translate/v2?key=test-key"))
+        server.expect(requestTo("https://translation.googleapis.com/language/translate/v2"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(header("x-goog-api-key", "test-key"))
                 .andRespond(withServerError());
 
         HttpGoogleTranslationClient client = new HttpGoogleTranslationClient(builder.build(), "test-key");
