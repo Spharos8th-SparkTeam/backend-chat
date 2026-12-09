@@ -18,6 +18,8 @@ public class MessageResponse {
     private UUID senderId;
     private String content;
     private List<String> mediaKeys;
+    /** public-base-url이 있을 때만 objectKey로 조합. 없으면 빈 목록 */
+    private List<String> mediaUrls;
     private SystemCode systemCode;
     private WarningCode warningCode;
     private UUID purchaseId;

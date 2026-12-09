@@ -13,6 +13,11 @@ eureka:
     register-with-eureka: false
     fetch-registry: false
 
+chat:
+  media:
+    object-key-prefix: chat
+    public-base-url: https://cdn.example.com/
+
 spring:
   cloud:
     discovery:
