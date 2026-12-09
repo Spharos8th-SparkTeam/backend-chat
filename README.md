@@ -68,7 +68,7 @@ backend-chat
 | `MONGODB_URI` | MongoDB 연결 URI |
 | `TEST_MONGODB_URI` | 테스트 전용 Mongo URI (미설정 시 `mongodb://localhost:27017/respark_chat_test`) |
 | `SPRING_PROFILES_ACTIVE` | Spring Profile. 로컬 Eureka 등록은 `local` (`application-local.yaml`) |
-| `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). `dev` 프로필 기본값과 운영은 `8085` |
+| `SERVER_PORT` | 서버 포트. 미설정 시 `0`(동적). Dev/Prod Docker도 미주입이라 Eureka 등록 포트를 쓴다 |
 | `PRODUCT_BASE_URL` | 상품 서비스 base URL. 로컬은 `http://localhost:8080`, 서비스명은 `http://backend-product` |
 | `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` | Eureka 주소. 로컬은 `http://127.0.0.1:8761/eureka/` 권장(`localhost` LoadBalancer 이슈 회피) |
 | `JWT_SECRET_BASE64` | 회원 Access Token 검증용 HS256 Secret(Base64). 회원 서비스·Gateway와 동일해야 한다 |
@@ -90,7 +90,7 @@ gradlew.bat bootRun
 ```
 
 - 로컬 서버 포트: 기본 `0` (동적 할당). 고정하려면 `SERVER_PORT` 설정
-- 운영: Docker에 `SERVER_PORT=8085` 주입
+- Dev/Prod: Docker에 `SERVER_PORT`를 넣지 않는다. Gateway는 Eureka의 등록 포트로 라우팅한다
 - Swagger UI: 기동 로그의 포트 기준 `http://localhost:{port}/swagger-ui/index.html`
 
 ## 협업 및 Git 브랜치 전략
