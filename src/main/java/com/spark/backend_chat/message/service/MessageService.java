@@ -615,7 +615,6 @@ public class MessageService {
         if (mediaKeys == null || mediaKeys.isEmpty()) {
             return List.of();
         }
-        String requiredPrefix = "chats/" + roomUuid + "/" + memberUuid + "/";
         List<MessageMedia> media = new ArrayList<>();
         Instant purgeAt = Instant.now().plus(90, ChronoUnit.DAYS);
         int sortOrder = 0;
@@ -624,10 +623,7 @@ public class MessageService {
                 throw new BusinessException(ErrorCode.INVALID_REQUEST);
             }
             String objectKey = mediaKey.trim();
-            if (!objectKey.startsWith(requiredPrefix)) {
-                throw new BusinessException(ErrorCode.INVALID_REQUEST);
-            }
-            String extension = extensionOf(objectKey);
+            String extension = requireIssuedMediaKey(objectKey, roomUuid, memberUuid);
             media.add(MessageMedia.builder()
                     .objectKey(objectKey)
                     .fileType(fileTypeOf(extension))
@@ -641,12 +637,37 @@ public class MessageService {
         return media;
     }
 
-    private String extensionOf(String objectKey) {
-        int dot = objectKey.lastIndexOf('.');
-        if (dot < 0 || dot == objectKey.length() - 1) {
+    /**
+     * upload-url 발급 형식만 허용: chats/{roomUuid}/{memberUuid}/{uuid}.{ext}
+     */
+    private String requireIssuedMediaKey(String objectKey, String roomUuid, String memberUuid) {
+        String requiredPrefix = "chats/" + roomUuid + "/" + memberUuid + "/";
+        if (!objectKey.startsWith(requiredPrefix)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
-        String extension = objectKey.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String rest = objectKey.substring(requiredPrefix.length());
+        if (rest.isBlank() || rest.contains("/") || rest.contains("\\") || rest.contains("..")) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        int dot = rest.lastIndexOf('.');
+        if (dot <= 0 || dot == rest.length() - 1) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        String fileId = rest.substring(0, dot);
+        try {
+            UUID.fromString(fileId);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        return extensionOf(rest);
+    }
+
+    private String extensionOf(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        if (dot < 0 || dot == fileName.length() - 1) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        String extension = fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
         if (!extension.equals("png") && !extension.equals("jpg") && !extension.equals("jpeg")
                 && !extension.equals("mp4") && !extension.equals("mov")) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);

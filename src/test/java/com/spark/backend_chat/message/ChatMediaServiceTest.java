@@ -60,21 +60,39 @@ class ChatMediaServiceTest extends MongoTestSupport {
         UUID sellerId = UUID.randomUUID();
         roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
         when(chatMediaStorage.isConfigured()).thenReturn(true);
-        when(chatMediaStorage.createUploadUrl(anyString(), eq("image/jpeg"), any(Duration.class)))
+        when(chatMediaStorage.createUploadUrl(anyString(), eq("image/jpeg"), eq(2048L), any(Duration.class)))
                 .thenReturn("https://s3.example/upload");
 
         MediaUploadUrlResponse response = chatMediaService.createUploadUrl(
                 UUID.fromString(roomUuid),
                 buyerId,
-                uploadRequest("shot.JPG", "image/jpeg")
+                uploadRequest("shot.JPG", "image/jpeg", 2048L)
         );
 
         assertThat(response.getUploadUrl()).isEqualTo("https://s3.example/upload");
         assertThat(response.getContentType()).isEqualTo("image/jpeg");
+        assertThat(response.getFileSize()).isEqualTo(2048L);
         assertThat(response.getExpiresInSeconds()).isGreaterThanOrEqualTo(60);
         assertThat(response.getMediaKey()).startsWith("chats/" + roomUuid + "/" + buyerId + "/");
         assertThat(response.getMediaKey()).endsWith(".jpg");
-        verify(chatMediaStorage).createUploadUrl(eq(response.getMediaKey()), eq("image/jpeg"), any(Duration.class));
+        verify(chatMediaStorage).createUploadUrl(eq(response.getMediaKey()), eq("image/jpeg"), eq(2048L), any(Duration.class));
+    }
+
+    @Test
+    void createUploadUrl_rejectsOversizedImage() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        when(chatMediaStorage.isConfigured()).thenReturn(true);
+
+        assertThatThrownBy(() -> chatMediaService.createUploadUrl(
+                UUID.fromString(roomUuid),
+                buyerId,
+                uploadRequest("big.png", "image/png", 11L * 1024 * 1024)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
     }
 
     @Test
@@ -87,7 +105,7 @@ class ChatMediaServiceTest extends MongoTestSupport {
         assertThatThrownBy(() -> chatMediaService.createUploadUrl(
                 UUID.fromString(roomUuid),
                 UUID.randomUUID(),
-                uploadRequest("a.png", "image/png")
+                uploadRequest("a.png", "image/png", 100L)
         ))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -96,7 +114,7 @@ class ChatMediaServiceTest extends MongoTestSupport {
         assertThatThrownBy(() -> chatMediaService.createUploadUrl(
                 UUID.fromString(roomUuid),
                 buyerId,
-                uploadRequest("a.png", "image/jpeg")
+                uploadRequest("a.png", "image/jpeg", 100L)
         ))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -113,7 +131,7 @@ class ChatMediaServiceTest extends MongoTestSupport {
         assertThatThrownBy(() -> chatMediaService.createUploadUrl(
                 UUID.fromString(roomUuid),
                 buyerId,
-                uploadRequest("a.png", "image/png")
+                uploadRequest("a.png", "image/png", 100L)
         ))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -145,10 +163,11 @@ class ChatMediaServiceTest extends MongoTestSupport {
                 .build());
     }
 
-    private MediaUploadUrlRequest uploadRequest(String fileName, String contentType) throws Exception {
+    private MediaUploadUrlRequest uploadRequest(String fileName, String contentType, long fileSize) throws Exception {
         MediaUploadUrlRequest request = new MediaUploadUrlRequest();
         setField(request, "fileName", fileName);
         setField(request, "contentType", contentType);
+        setField(request, "fileSize", fileSize);
         return request;
     }
 

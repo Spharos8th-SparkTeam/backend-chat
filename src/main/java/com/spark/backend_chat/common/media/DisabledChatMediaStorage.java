@@ -13,7 +13,12 @@ public class DisabledChatMediaStorage implements ChatMediaStorage {
     }
 
     @Override
-    public String createUploadUrl(String objectKey, String contentType, Duration expireAfter) {
+    public String createUploadUrl(
+            String objectKey,
+            String contentType,
+            long contentLength,
+            Duration expireAfter
+    ) {
         throw new BusinessException(ErrorCode.MEDIA_STORAGE_NOT_CONFIGURED);
     }
 }

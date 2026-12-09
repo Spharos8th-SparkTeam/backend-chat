@@ -17,4 +17,10 @@ public class ChatMediaProperties {
     private String region = "ap-northeast-2";
 
     private int uploadExpireSeconds = 300;
+
+    /** 사진(png/jpg/jpeg) 최대 바이트. 기본 10MB */
+    private long maxImageBytes = 10L * 1024 * 1024;
+
+    /** 동영상(mp4/mov) 최대 바이트. 기본 100MB */
+    private long maxVideoBytes = 100L * 1024 * 1024;
 }

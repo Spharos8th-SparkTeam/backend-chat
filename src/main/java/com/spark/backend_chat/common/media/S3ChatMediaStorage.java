@@ -26,7 +26,12 @@ public class S3ChatMediaStorage implements ChatMediaStorage {
     }
 
     @Override
-    public String createUploadUrl(String objectKey, String contentType, Duration expireAfter) {
+    public String createUploadUrl(
+            String objectKey,
+            String contentType,
+            long contentLength,
+            Duration expireAfter
+    ) {
         if (!isConfigured()) {
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_NOT_CONFIGURED);
         }
@@ -35,6 +40,7 @@ public class S3ChatMediaStorage implements ChatMediaStorage {
                     .bucket(properties.getBucket().trim())
                     .key(objectKey)
                     .contentType(contentType)
+                    .contentLength(contentLength)
                     .build();
             PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
                     .signatureDuration(expireAfter)

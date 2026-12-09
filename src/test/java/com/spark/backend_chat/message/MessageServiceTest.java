@@ -266,7 +266,7 @@ class MessageServiceTest extends MongoTestSupport {
         MessageResponse mediaOnly = messageService.sendMessage(
                 roomId,
                 buyerId,
-                request(null, List.of(mediaKey(roomUuid, buyerId, "photo.png")))
+                request(null, List.of(mediaKey(roomUuid, buyerId, "png")))
         );
 
         assertThatThrownBy(() -> messageService.translateMessage(
@@ -375,7 +375,7 @@ class MessageServiceTest extends MongoTestSupport {
         messageService.sendMessage(
                 UUID.fromString(roomUuid),
                 buyerId,
-                request(null, List.of(mediaKey(roomUuid, buyerId, "photo.png")))
+                request(null, List.of(mediaKey(roomUuid, buyerId, "png")))
         );
 
         ChatMessage storedMessage = messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid).get(0);
@@ -628,8 +628,43 @@ class MessageServiceTest extends MongoTestSupport {
         return request;
     }
 
-    private String mediaKey(String roomUuid, UUID memberId, String fileName) {
-        return "chats/" + roomUuid + "/" + memberId + "/" + fileName;
+    private String mediaKey(String roomUuid, UUID memberId, String extension) {
+        return "chats/" + roomUuid + "/" + memberId + "/" + UUID.randomUUID() + "." + extension;
+    }
+
+    @Test
+    void sendMessage_rejectsForeignOrMalformedMediaKeys() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("chats/" + roomUuid + "/" + sellerId + "/" + UUID.randomUUID() + ".png"))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("chats/" + roomUuid + "/" + buyerId + "/nested/" + UUID.randomUUID() + ".png"))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("chats/" + roomUuid + "/" + buyerId + "/not-a-uuid.png"))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
     }
 
     private MessageSendRequest request(String content, List<String> mediaKeys) throws Exception {

@@ -21,6 +21,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ChatMediaService {
 
+    private static final Set<String> IMAGE_EXTENSIONS = Set.of("png", "jpg", "jpeg");
+    private static final Set<String> VIDEO_EXTENSIONS = Set.of("mp4", "mov");
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("png", "jpg", "jpeg", "mp4", "mov");
     private static final Map<String, String> CONTENT_TYPE_BY_EXTENSION = Map.of(
             "png", "image/png",
@@ -55,6 +57,12 @@ public class ChatMediaService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
 
+        long fileSize = request.getFileSize();
+        long maxBytes = maxBytesFor(extension);
+        if (fileSize > maxBytes) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
         String mediaKey = "chats/"
                 + room.getRoomUuid()
                 + "/"
@@ -67,6 +75,7 @@ public class ChatMediaService {
         String uploadUrl = chatMediaStorage.createUploadUrl(
                 mediaKey,
                 contentType,
+                fileSize,
                 Duration.ofSeconds(expireSeconds)
         );
 
@@ -74,8 +83,19 @@ public class ChatMediaService {
                 .uploadUrl(uploadUrl)
                 .mediaKey(mediaKey)
                 .contentType(contentType)
+                .fileSize(fileSize)
                 .expiresInSeconds(expireSeconds)
                 .build();
+    }
+
+    private long maxBytesFor(String extension) {
+        if (VIDEO_EXTENSIONS.contains(extension)) {
+            return chatMediaProperties.getMaxVideoBytes();
+        }
+        if (IMAGE_EXTENSIONS.contains(extension)) {
+            return chatMediaProperties.getMaxImageBytes();
+        }
+        throw new BusinessException(ErrorCode.INVALID_REQUEST);
     }
 
     private String extensionOf(String fileName) {

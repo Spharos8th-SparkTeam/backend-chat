@@ -6,5 +6,5 @@ public interface ChatMediaStorage {
 
     boolean isConfigured();
 
-    String createUploadUrl(String objectKey, String contentType, Duration expireAfter);
+    String createUploadUrl(String objectKey, String contentType, long contentLength, Duration expireAfter);
 }
