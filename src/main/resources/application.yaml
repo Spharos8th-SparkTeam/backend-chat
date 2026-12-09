@@ -16,6 +16,13 @@ clients:
     base-url: ${GOOGLE_TRANSLATE_BASE_URL:https://translation.googleapis.com}
     api-key: ${GOOGLE_TRANSLATE_API_KEY:}
 
+chat:
+  media:
+    s3:
+      bucket: ${CHAT_S3_BUCKET:}
+      region: ${CHAT_S3_REGION:ap-northeast-2}
+      upload-expire-seconds: ${CHAT_S3_UPLOAD_EXPIRE_SECONDS:300}
+
 eureka:
   client:
     register-with-eureka: true

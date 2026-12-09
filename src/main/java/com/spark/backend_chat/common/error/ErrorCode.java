@@ -17,6 +17,8 @@ public enum ErrorCode {
     TRANSLATION_LOCKED(429, 9001, "메시지 번역이 잠시 제한되었습니다"),
     PRODUCT_LOOKUP_FAILED(502, 5020, "상품 정보를 확인하지 못했습니다"),
     TRANSLATION_FAILED(502, 5021, "메시지 번역에 실패했습니다"),
+    MEDIA_UPLOAD_FAILED(502, 5022, "채팅 미디어 업로드 URL을 발급하지 못했습니다"),
+    MEDIA_STORAGE_NOT_CONFIGURED(503, 5030, "채팅 미디어 저장소가 설정되지 않았습니다"),
     FEATURE_NOT_READY(501, 5100, "DB 연동 전 단계입니다. 곧 제공됩니다"),
     INTERNAL_SERVER_ERROR(500, 5000, "서버 내부 오류입니다");
 

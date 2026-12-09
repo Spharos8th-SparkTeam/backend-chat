@@ -76,6 +76,10 @@ backend-chat
 | `JWT_AUDIENCE` | Access Token aud |
 | `GATEWAY_INTERNAL_TOKEN_SECRET` | Gateway Internal Token Secret |
 | `GOOGLE_TRANSLATE_API_KEY` | Google Cloud Translation API 키. 없으면 번역 호출이 `TRANSLATION_FAILED` |
+| `CHAT_S3_BUCKET` | 채팅 미디어 버킷. 없으면 upload-url이 `MEDIA_STORAGE_NOT_CONFIGURED` |
+| `CHAT_S3_REGION` | S3 리전. 기본 `ap-northeast-2` |
+| `CHAT_S3_UPLOAD_EXPIRE_SECONDS` | presigned PUT 만료(초). 기본 300 |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | 로컬 S3 자격증명. 배포는 인스턴스/역할 체인 가능 |
 
 > `gradlew test`는 개발 DB(`respark_chat`)가 아닌 테스트 URI를 사용한다. CI/로컬에서 Mongo를 제공하거나 `TEST_MONGODB_URI`로 주입한다.
 

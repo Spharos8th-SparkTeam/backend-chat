@@ -266,7 +266,7 @@ class MessageServiceTest extends MongoTestSupport {
         MessageResponse mediaOnly = messageService.sendMessage(
                 roomId,
                 buyerId,
-                request(null, List.of("photo.png"))
+                request(null, List.of(mediaKey(roomUuid, buyerId, "photo.png")))
         );
 
         assertThatThrownBy(() -> messageService.translateMessage(
@@ -372,7 +372,11 @@ class MessageServiceTest extends MongoTestSupport {
         UUID sellerId = UUID.randomUUID();
         roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
 
-        messageService.sendMessage(UUID.fromString(roomUuid), buyerId, request(null, List.of("photo.png")));
+        messageService.sendMessage(
+                UUID.fromString(roomUuid),
+                buyerId,
+                request(null, List.of(mediaKey(roomUuid, buyerId, "photo.png")))
+        );
 
         ChatMessage storedMessage = messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid).get(0);
         assertThat(storedMessage.getMedia()).hasSize(1);
@@ -622,6 +626,10 @@ class MessageServiceTest extends MongoTestSupport {
         setField(request, "purchaseId", purchaseId);
         setField(request, "content", content);
         return request;
+    }
+
+    private String mediaKey(String roomUuid, UUID memberId, String fileName) {
+        return "chats/" + roomUuid + "/" + memberId + "/" + fileName;
     }
 
     private MessageSendRequest request(String content, List<String> mediaKeys) throws Exception {

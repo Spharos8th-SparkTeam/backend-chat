@@ -53,6 +53,10 @@ dependencies {
 	// 상품 서비스는 임의 포트로 유레카에 등록되므로 서비스 이름으로 조회한다
 	implementation 'org.springframework.cloud:spring-cloud-starter-netflix-eureka-client'
 	implementation 'org.springframework.cloud:spring-cloud-starter-loadbalancer'
+
+	// 채팅 미디어 S3 presigned 업로드
+	implementation platform('software.amazon.awssdk:bom:2.29.51')
+	implementation 'software.amazon.awssdk:s3'
 }
 
 dependencyManagement {

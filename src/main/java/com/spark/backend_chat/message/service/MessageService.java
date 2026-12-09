@@ -85,7 +85,7 @@ public class MessageService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
 
         String body = normalizeBody(request.getContent());
-        List<MessageMedia> media = toMedia(request.getMediaKeys());
+        List<MessageMedia> media = toMedia(request.getMediaKeys(), room.getRoomUuid(), memberUuid);
         if (body == null && media.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
@@ -611,10 +611,11 @@ public class MessageService {
         return content.trim();
     }
 
-    private List<MessageMedia> toMedia(List<String> mediaKeys) {
+    private List<MessageMedia> toMedia(List<String> mediaKeys, String roomUuid, String memberUuid) {
         if (mediaKeys == null || mediaKeys.isEmpty()) {
             return List.of();
         }
+        String requiredPrefix = "chats/" + roomUuid + "/" + memberUuid + "/";
         List<MessageMedia> media = new ArrayList<>();
         Instant purgeAt = Instant.now().plus(90, ChronoUnit.DAYS);
         int sortOrder = 0;
@@ -622,9 +623,13 @@ public class MessageService {
             if (mediaKey == null || mediaKey.isBlank()) {
                 throw new BusinessException(ErrorCode.INVALID_REQUEST);
             }
-            String extension = extensionOf(mediaKey.trim());
+            String objectKey = mediaKey.trim();
+            if (!objectKey.startsWith(requiredPrefix)) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST);
+            }
+            String extension = extensionOf(objectKey);
             media.add(MessageMedia.builder()
-                    .objectKey(mediaKey.trim())
+                    .objectKey(objectKey)
                     .fileType(fileTypeOf(extension))
                     .fileExt(extension)
                     .fileSize(null)

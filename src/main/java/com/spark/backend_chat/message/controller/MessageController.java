@@ -1,11 +1,14 @@
 package com.spark.backend_chat.message.controller;
 
 import com.spark.backend_chat.common.auth.LoginMember;
+import com.spark.backend_chat.message.dto.request.MediaUploadUrlRequest;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
 import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
+import com.spark.backend_chat.message.dto.response.MediaUploadUrlResponse;
 import com.spark.backend_chat.message.dto.response.MessageResponse;
 import com.spark.backend_chat.message.dto.response.MessageTranslateResponse;
+import com.spark.backend_chat.message.service.ChatMediaService;
 import com.spark.backend_chat.message.service.MessageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,7 +33,20 @@ import java.util.UUID;
 public class MessageController {
 
     private final MessageService messageService;
+    private final ChatMediaService chatMediaService;
     private final LoginMember loginMember;
+
+    @Operation(summary = "채팅 미디어 업로드 URL 발급",
+            description = "S3 presigned PUT URL과 mediaKey를 발급한다. 프론트는 uploadUrl로 PUT 후 mediaKey를 메시지 전송에 넣는다.")
+    @PostMapping("/{chatRoomId}/media/upload-url")
+    public ResponseEntity<MediaUploadUrlResponse> createMediaUploadUrl(
+            @PathVariable UUID chatRoomId,
+            @RequestHeader("X-Member-UUID") UUID memberId,
+            @Valid @RequestBody MediaUploadUrlRequest request
+    ) {
+        loginMember.requireMatching(memberId);
+        return ResponseEntity.ok(chatMediaService.createUploadUrl(chatRoomId, memberId, request));
+    }
 
     @Operation(summary = "메시지 목록 조회")
     @GetMapping("/{chatRoomId}/messages")
