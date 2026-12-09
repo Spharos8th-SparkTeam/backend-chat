@@ -72,7 +72,27 @@ class StompAuthChannelInterceptorTest {
         accessor.setUser(() -> memberId.toString());
         accessor.setLeaveMutable(true);
 
-        assertThat(interceptor.preSend(message(accessor), null)).isNotNull();
+        Message<?> result = interceptor.preSend(message(accessor), null);
+
+        assertThat(result).isNotNull();
+        assertThat(StompHeaderAccessor.wrap(result).getDestination())
+                .isEqualTo(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId);
+    }
+
+    @Test
+    void subscribe_normalizesUppercaseRoomUuidDestination() {
+        when(chatRoomRepository.findByRoomUuid(roomId.toString())).thenReturn(Optional.of(room()));
+        String uppercaseDestination = ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX
+                + roomId.toString().toUpperCase();
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        accessor.setDestination(uppercaseDestination);
+        accessor.setUser(() -> memberId.toString());
+        accessor.setLeaveMutable(true);
+
+        Message<?> result = interceptor.preSend(message(accessor), null);
+
+        assertThat(StompHeaderAccessor.wrap(result).getDestination())
+                .isEqualTo(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId);
     }
 
     @Test

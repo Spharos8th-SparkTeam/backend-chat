@@ -40,7 +40,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             throw new MessageDeliveryException("메시지 전송은 REST API를 사용합니다");
         }
         if (command == StompCommand.SUBSCRIBE) {
-            requireParticipant(accessor);
+            normalizeAndRequireParticipant(accessor);
         }
         return message;
     }
@@ -57,12 +57,14 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         }
     }
 
-    private void requireParticipant(StompHeaderAccessor accessor) {
+    private void normalizeAndRequireParticipant(StompHeaderAccessor accessor) {
         Principal user = accessor.getUser();
         if (user == null) {
             throw new MessageDeliveryException("인증이 필요합니다");
         }
         String roomId = roomId(accessor.getDestination());
+        // 발행 경로와 동일하게 소문자 UUID로 브로커에 등록한다
+        accessor.setDestination(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId);
         ChatRoom room = chatRoomRepository.findByRoomUuid(roomId)
                 .orElseThrow(() -> new MessageDeliveryException("채팅방을 찾을 수 없습니다"));
         if (!room.isActiveParticipant(user.getName())) {
