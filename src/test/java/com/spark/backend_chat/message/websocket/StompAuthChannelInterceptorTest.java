@@ -68,7 +68,7 @@ class StompAuthChannelInterceptorTest {
     void subscribe_allowsActiveParticipant() {
         when(chatRoomRepository.findByRoomUuid(roomId.toString())).thenReturn(Optional.of(room()));
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-        accessor.setDestination(ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId);
+        accessor.setDestination(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId);
         accessor.setUser(() -> memberId.toString());
         accessor.setLeaveMutable(true);
 
@@ -79,7 +79,7 @@ class StompAuthChannelInterceptorTest {
     void subscribe_rejectsNonParticipant() {
         when(chatRoomRepository.findByRoomUuid(roomId.toString())).thenReturn(Optional.of(room()));
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-        accessor.setDestination(ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId);
+        accessor.setDestination(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId);
         accessor.setUser(() -> UUID.randomUUID().toString());
         accessor.setLeaveMutable(true);
 

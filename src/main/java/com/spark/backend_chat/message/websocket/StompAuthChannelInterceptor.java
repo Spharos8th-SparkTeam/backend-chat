@@ -71,10 +71,10 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     }
 
     static String roomId(String destination) {
-        if (destination == null || !destination.startsWith(ChatMessageBroadcaster.ROOM_TOPIC_PREFIX)) {
+        if (destination == null || !destination.startsWith(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX)) {
             throw new MessageDeliveryException("구독 경로가 올바르지 않습니다");
         }
-        String roomId = destination.substring(ChatMessageBroadcaster.ROOM_TOPIC_PREFIX.length());
+        String roomId = destination.substring(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX.length());
         try {
             return UUID.fromString(roomId).toString();
         } catch (IllegalArgumentException exception) {

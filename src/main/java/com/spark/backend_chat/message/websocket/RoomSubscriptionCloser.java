@@ -41,7 +41,7 @@ public class RoomSubscriptionCloser {
         if (user == null) {
             return;
         }
-        String destination = ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId;
+        String destination = ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId;
         Principal principal = user.getPrincipal();
         for (SimpSession session : user.getSessions()) {
             for (SimpSubscription subscription : session.getSubscriptions()) {

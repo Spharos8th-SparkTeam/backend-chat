@@ -29,14 +29,14 @@ class RoomSubscriptionCloserTest {
     void closeUnsubscribesEverySessionOnThatRoom() {
         UUID memberId = UUID.randomUUID();
         UUID roomId = UUID.randomUUID();
-        String destination = ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId;
+        String destination = ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId;
         SimpUserRegistry userRegistry = mock(SimpUserRegistry.class);
         MessageChannel clientInboundChannel = mock(MessageChannel.class);
         ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
         SimpUser user = mock(SimpUser.class);
         SimpSubscription firstRoom = subscription("sub-1", destination);
         SimpSubscription secondRoom = subscription("sub-2", destination);
-        SimpSubscription otherRoom = subscription("sub-other", ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + UUID.randomUUID());
+        SimpSubscription otherRoom = subscription("sub-other", ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + UUID.randomUUID());
         SimpSession firstTab = session("tab-1", Set.of(firstRoom));
         SimpSession secondTab = session("tab-2", Set.of(secondRoom, otherRoom));
         when(userRegistry.getUser(memberId.toString())).thenReturn(user);

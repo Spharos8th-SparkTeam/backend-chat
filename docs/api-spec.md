@@ -30,7 +30,7 @@
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys. 1초 5회째 전송 후 10초 제한. 경고 문구면 시스템 경고 추가 |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/system-messages` | 구매 카드. body: `systemCode`, `purchaseId`, `content` |
 | ✅ 가능 | POST | `/api/v1/chats/messages/{messageId}/translate` | Google Translation. body: `targetLanguage`(예: `en`, `ko`, `ceb`). 같은 언어는 캐시. 캐시 miss는 회원당 1초 5회 후 10초 제한. Google 키는 `x-goog-api-key` 헤더 |
-| ✅ 가능 | STOMP | `/ws` | 구독 `/topic/rooms/{chatRoomId}`. 메시지 쓰기는 REST |
+| ✅ 가능 | STOMP | `/ws` | 구독 `/user/queue/rooms/{chatRoomId}`. 메시지 쓰기는 REST. 서버는 활성 참여자에게만 푸시 |
 
 ## stub / 구현 동작
 
@@ -42,7 +42,7 @@
 - 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장
 - 시스템 메시지: 참여자가 `systemCode` + `purchaseId`로 구매 카드 저장. 상대 unread 증가
 - 메시지 번역: 참여자만 가능. 본문 없는(미디어만) 메시지는 `INVALID_REQUEST(400, 4002)`. 같은 `targetLanguage`는 `translations` 캐시를 반환. 캐시 miss 시 Google Cloud Translation Basic(v2)를 `x-goog-api-key` 헤더로 호출하고 `provider=google`로 저장. 같은 메시지·언어의 동시 요청은 in-flight 결과를 공유한다. 회원당 최근 1초 Google 호출 시도 5회면 `TRANSLATION_LOCKED(429, 9001)`로 10초 제한. API 키 누락·외부 실패는 `TRANSLATION_FAILED(502, 5021)`. 언어 코드는 `en`, `ceb`처럼 2~3글자(+옵션 지역) 허용
-- 실시간: `ws://게이트웨이/ws`로 STOMP 연결. Gateway develop의 `backend-chat-websocket` 라우트가 `/ws`,`/ws/**`(Upgrade: websocket)를 `lb:ws://backend-chat`으로 넘긴다. `CONNECT` 헤더 `Authorization: Bearer {accessToken}`. 구독은 참여 중인 방의 `/topic/rooms/{chatRoomId}`만. 방 나가기 후 늦게 등록된 구독은 구독 완료 시점에 다시 참여자를 확인해 회수한다. 같은 세션 publish 순서는 `setPreservePublishOrder(true)`로 유지한다. `SEND`는 거절하고 메시지 저장은 `POST /messages`가 담당한다. 저장에 성공한 사용자 메시지, 경고 메시지, 새 시스템 메시지를 같은 경로로 푸시한다. 본문은 `MessageResponse`와 같다.
+- 실시간: `ws://게이트웨이/ws`로 STOMP 연결. Gateway develop의 `backend-chat-websocket` 라우트가 `/ws`,`/ws/**`(Upgrade: websocket)를 `lb:ws://backend-chat`으로 넘긴다. `CONNECT` 헤더 `Authorization: Bearer {accessToken}`. 구독은 참여 중인 방의 `/user/queue/rooms/{chatRoomId}`만. 서버는 방 topic 브로드캐스트 대신, 저장 시점의 활성 참여자(`left_at` null)에게만 `convertAndSendToUser`로 푸시한다. 따라서 퇴장 후에는 구독이 남아 있어도 새 메시지를 받지 않는다. 같은 세션 publish 순서는 `setPreservePublishOrder(true)`로 유지한다. `SEND`는 거절하고 메시지 저장은 `POST /messages`가 담당한다. 본문은 `MessageResponse`와 같다.
 
 ## 진행 상태
 

@@ -17,11 +17,13 @@ class WebSocketConfigTest {
         StompAuthChannelInterceptor interceptor = mock(StompAuthChannelInterceptor.class);
         MessageBrokerRegistry registry = mock(MessageBrokerRegistry.class);
         when(registry.setPreservePublishOrder(anyBoolean())).thenReturn(registry);
-        when(registry.enableSimpleBroker(any())).thenReturn(mock(SimpleBrokerRegistration.class));
+        when(registry.enableSimpleBroker(any(), any())).thenReturn(mock(SimpleBrokerRegistration.class));
+        when(registry.setUserDestinationPrefix(any())).thenReturn(registry);
 
         new WebSocketConfig(interceptor).configureMessageBroker(registry);
 
         verify(registry).setPreservePublishOrder(true);
-        verify(registry).enableSimpleBroker("/topic");
+        verify(registry).enableSimpleBroker("/topic", "/queue");
+        verify(registry).setUserDestinationPrefix("/user");
     }
 }

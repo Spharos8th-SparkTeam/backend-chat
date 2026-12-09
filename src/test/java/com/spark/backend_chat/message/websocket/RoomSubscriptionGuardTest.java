@@ -31,7 +31,7 @@ class RoomSubscriptionGuardTest {
     void onSubscribe_closesWhenLeaveHappenedBeforeRegistration() {
         UUID memberId = UUID.randomUUID();
         UUID roomId = UUID.randomUUID();
-        String destination = ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId;
+        String destination = ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId;
         String sessionId = "session-1";
         String subscriptionId = "sub-1";
 
@@ -61,7 +61,7 @@ class RoomSubscriptionGuardTest {
     void onSubscribe_keepsSubscriptionForActiveParticipant() {
         UUID memberId = UUID.randomUUID();
         UUID roomId = UUID.randomUUID();
-        String destination = ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId;
+        String destination = ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId;
         String sessionId = "session-1";
         String subscriptionId = "sub-1";
 
@@ -112,7 +112,7 @@ class RoomSubscriptionGuardTest {
             String subscriptionId
     ) {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
-        accessor.setDestination(ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId);
+        accessor.setDestination(ChatMessageBroadcaster.ROOM_USER_SUBSCRIBE_PREFIX + roomId);
         accessor.setSessionId(sessionId);
         accessor.setSubscriptionId(subscriptionId);
         accessor.setUser(new Principal() {
