@@ -1,0 +1,11 @@
+# 로컬: Gateway(lb://backend-chat) 경유를 위해 Eureka 등록을 켠다.
+# 상품 absolute URL(localhost) 조회는 HttpProductClient 가 직접 RestClient 를 쓴다.
+eureka:
+  client:
+    enabled: true
+    register-with-eureka: true
+    fetch-registry: true
+    service-url:
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://127.0.0.1:8761/eureka/}
+  instance:
+    prefer-ip-address: true
