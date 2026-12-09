@@ -91,10 +91,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $running = docker inspect -f "{{.State.Running}}" chat-service
           if ($LASTEXITCODE -ne 0 -or $running -ne "true") { exit 1 }
+          # curl --retry 기본값은 Connection refused를 재시도하지 않는다.
           docker run --rm --network spharos curlimages/curl:8.5.0 `
-            --fail --silent --show-error --retry 10 --retry-delay 3 `
+            --fail --silent --show-error `
+            --retry 20 --retry-delay 3 --retry-connrefused `
+            --connect-timeout 3 --max-time 5 `
             http://chat-service:8085/v3/api-docs
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($LASTEXITCODE -ne 0) {
+            docker logs --tail 200 chat-service
+            exit 1
+          }
 
       - name: Check chat-service Container
         shell: powershell
@@ -163,7 +169,12 @@ jobs:
             test "$(docker inspect -f '{{.State.Running}}' chat-service)" = true
             docker ps --filter "name=^/chat-service$"
             docker logs --tail 50 chat-service
-            # spharos 네트워크에서 실제 HTTP 수신 포트 연결 검증
+            # curl --retry 기본값은 Connection refused를 재시도하지 않는다.
             docker run --rm --network spharos curlimages/curl:8.5.0 \
-              --fail --silent --show-error --retry 10 --retry-delay 3 \
-              http://chat-service:8085/v3/api-docs > /dev/null
+              --fail --silent --show-error \
+              --retry 20 --retry-delay 3 --retry-connrefused \
+              --connect-timeout 3 --max-time 5 \
+              http://chat-service:8085/v3/api-docs > /dev/null || {
+                docker logs --tail 200 chat-service
+                exit 1
+              }
