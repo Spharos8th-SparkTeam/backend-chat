@@ -1,6 +1,7 @@
 package com.spark.backend_chat.room.service;
 
 import com.spark.backend_chat.common.client.ProductClient;
+import com.spark.backend_chat.message.websocket.RoomSubscriptionCloser;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.room.document.ChatParticipant;
@@ -37,6 +38,7 @@ public class ChatRoomService {
     private final ChatRoomRepository chatRoomRepository;
     private final MongoTemplate mongoTemplate;
     private final ProductClient productClient;
+    private final RoomSubscriptionCloser roomSubscriptionCloser;
 
     public List<ChatRoomSummaryResponse> getChatRooms(UUID memberId) {
         String memberUuid = memberId.toString();
@@ -100,6 +102,7 @@ public class ChatRoomService {
             mongoTemplate.updateFirst(query, update, ChatRoom.class);
             log.info("채팅방 나가기 완료. roomUuid={}, memberUuid={}", roomUuid, memberUuid);
         }
+        roomSubscriptionCloser.close(chatRoomId, memberId);
 
         return ChatRoomLeaveResponse.builder()
                 .chatRoomId(chatRoomId)

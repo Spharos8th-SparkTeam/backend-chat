@@ -41,12 +41,18 @@ jobs:
           IMAGE_TAG: ${{ github.run_number }}
           MONGODB_URI: ${{ secrets.MONGODB_URI_DEV }}
           GATEWAY_INTERNAL_TOKEN_SECRET: ${{ secrets.GATEWAY_INTERNAL_TOKEN_SECRET_DEV }}
+          JWT_SECRET_BASE64: ${{ secrets.JWT_SECRET_BASE64 }}
+          JWT_ISSUER: ${{ secrets.JWT_ISSUER_DEV }}
+          JWT_AUDIENCE: ${{ secrets.JWT_AUDIENCE_DEV }}
           GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY_DEV }}
         run: |
           $ErrorActionPreference = "Continue"
           $PSNativeCommandUseErrorActionPreference = $false
           if ([string]::IsNullOrWhiteSpace($env:MONGODB_URI)) { exit 1 }
           if ([string]::IsNullOrWhiteSpace($env:GATEWAY_INTERNAL_TOKEN_SECRET)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_SECRET_BASE64)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_ISSUER)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_AUDIENCE)) { exit 1 }
           if ([string]::IsNullOrWhiteSpace($env:GOOGLE_TRANSLATE_API_KEY)) { exit 1 }
           $image = "$env:DOCKER_USERNAME/chat-service:$env:IMAGE_TAG"
           docker pull $image
@@ -73,6 +79,9 @@ jobs:
             --network spharos `
             -e "MONGODB_URI=$env:MONGODB_URI" `
             -e "GATEWAY_INTERNAL_TOKEN_SECRET=$env:GATEWAY_INTERNAL_TOKEN_SECRET" `
+            -e "JWT_SECRET_BASE64=$env:JWT_SECRET_BASE64" `
+            -e "JWT_ISSUER=$env:JWT_ISSUER" `
+            -e "JWT_AUDIENCE=$env:JWT_AUDIENCE" `
             -e "GOOGLE_TRANSLATE_API_KEY=$env:GOOGLE_TRANSLATE_API_KEY" `
             -e SERVER_PORT=8085 `
             -e SPRING_PROFILES_ACTIVE=dev `
@@ -110,18 +119,24 @@ jobs:
           IMAGE_TAG: ${{ github.run_number }}
           MONGODB_URI: ${{ secrets.MONGODB_URI_PROD }}
           GATEWAY_INTERNAL_TOKEN_SECRET: ${{ secrets.GATEWAY_INTERNAL_TOKEN_SECRET_PROD }}
+          JWT_SECRET_BASE64: ${{ secrets.JWT_SECRET_BASE64_PROD }}
+          JWT_ISSUER: ${{ secrets.JWT_ISSUER_PROD }}
+          JWT_AUDIENCE: ${{ secrets.JWT_AUDIENCE_PROD }}
           GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY_PROD }}
         with:
           host: ${{ secrets.HOST_EC2 }}
           username: ubuntu
           key: ${{ secrets.EC2_KEY }}
           port: 22
-          envs: DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,MONGODB_URI,GATEWAY_INTERNAL_TOKEN_SECRET,GOOGLE_TRANSLATE_API_KEY
+          envs: DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,MONGODB_URI,GATEWAY_INTERNAL_TOKEN_SECRET,JWT_SECRET_BASE64,JWT_ISSUER,JWT_AUDIENCE,GOOGLE_TRANSLATE_API_KEY
           script: |
             set -eu
             IMAGE="$DOCKER_USERNAME/chat-service:$IMAGE_TAG"
             : "${MONGODB_URI:?MongoDB URI missing}"
             : "${GATEWAY_INTERNAL_TOKEN_SECRET:?internal signing key missing}"
+            : "${JWT_SECRET_BASE64:?JWT secret missing}"
+            : "${JWT_ISSUER:?JWT issuer missing}"
+            : "${JWT_AUDIENCE:?JWT audience missing}"
             : "${GOOGLE_TRANSLATE_API_KEY:?Google Translate API key missing}"
             echo "$DOCKER_PASSWORD" | docker login \
               -u "$DOCKER_USERNAME" \
@@ -136,6 +151,9 @@ jobs:
               --network spharos \
               -e MONGODB_URI \
               -e GATEWAY_INTERNAL_TOKEN_SECRET \
+              -e JWT_SECRET_BASE64 \
+              -e JWT_ISSUER \
+              -e JWT_AUDIENCE \
               -e GOOGLE_TRANSLATE_API_KEY \
               -e SERVER_PORT=8085 \
               -e SPRING_PROFILES_ACTIVE=prod \
@@ -149,4 +167,3 @@ jobs:
             docker run --rm --network spharos curlimages/curl:8.5.0 \
               --fail --silent --show-error --retry 10 --retry-delay 3 \
               http://chat-service:8085/v3/api-docs > /dev/null
-

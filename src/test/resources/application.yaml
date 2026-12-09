@@ -1,4 +1,5 @@
 GATEWAY_INTERNAL_TOKEN_SECRET: ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=
+JWT_SECRET_BASE64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
 
 clients:
   product-base-url: http://backend-product
