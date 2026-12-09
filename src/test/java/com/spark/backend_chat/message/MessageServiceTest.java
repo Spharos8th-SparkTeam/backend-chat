@@ -1,10 +1,14 @@
 package com.spark.backend_chat.message;
 
+import com.spark.backend_chat.common.client.TranslationClient;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
+import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
 import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
+import com.spark.backend_chat.message.dto.response.MessageResponse;
+import com.spark.backend_chat.message.dto.response.MessageTranslateResponse;
 import com.spark.backend_chat.message.enums.SystemCode;
 import com.spark.backend_chat.message.enums.WarningCode;
 import com.spark.backend_chat.message.repository.MessageRepository;
@@ -22,6 +26,7 @@ import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.lang.reflect.Field;
 import java.time.Instant;
@@ -37,6 +42,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest
 class MessageServiceTest extends MongoTestSupport {
@@ -55,6 +65,9 @@ class MessageServiceTest extends MongoTestSupport {
 
     @Autowired
     private MongoTemplate mongoTemplate;
+
+    @MockitoBean
+    private TranslationClient translationClient;
 
     private String roomUuid;
 
@@ -204,6 +217,145 @@ class MessageServiceTest extends MongoTestSupport {
         assertThat(after.getLastMessagePreview()).isEqualTo("newer");
         assertThat(after.getLastMessageAt().toEpochMilli()).isEqualTo(future.toEpochMilli());
         assertThat(after.findParticipant(sellerId.toString()).orElseThrow().getUnreadCount()).isEqualTo(unread + 1);
+    }
+
+    @Test
+    void translateMessage_callsGoogleAndCachesByLanguage() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        MessageResponse sent = messageService.sendMessage(roomId, buyerId, request("안녕하세요", List.of()));
+        when(translationClient.translate("안녕하세요", "en")).thenReturn("Hello");
+
+        MessageTranslateResponse first = messageService.translateMessage(
+                sent.getMessageId(),
+                sellerId,
+                translateRequest("EN")
+        );
+        MessageTranslateResponse second = messageService.translateMessage(
+                sent.getMessageId(),
+                sellerId,
+                translateRequest("en")
+        );
+
+        assertThat(first.getTranslatedContent()).isEqualTo("Hello");
+        assertThat(first.getTargetLanguage()).isEqualTo("en");
+        assertThat(second.getTranslatedContent()).isEqualTo("Hello");
+        verify(translationClient, times(1)).translate("안녕하세요", "en");
+        ChatMessage stored = messageRepository.findByMessageUuid(sent.getMessageId().toString()).orElseThrow();
+        assertThat(stored.getTranslations()).hasSize(1);
+        assertThat(stored.getTranslations().get(0).getProvider()).isEqualTo("google");
+    }
+
+    @Test
+    void translateMessage_rejectsNonParticipantAndBlankBody() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        MessageResponse text = messageService.sendMessage(roomId, buyerId, request("hello", List.of()));
+        MessageResponse mediaOnly = messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("photo.png"))
+        );
+
+        assertThatThrownBy(() -> messageService.translateMessage(
+                text.getMessageId(),
+                UUID.randomUUID(),
+                translateRequest("ko")
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.NOT_AUTHORIZED_OTHER);
+        assertThatThrownBy(() -> messageService.translateMessage(
+                mediaOnly.getMessageId(),
+                buyerId,
+                translateRequest("ko")
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+        verify(translationClient, times(0)).translate(anyString(), anyString());
+    }
+
+    @Test
+    void translateMessage_acceptsThreeLetterLanguageAndSharesInFlight() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+        MessageResponse sent = messageService.sendMessage(roomId, buyerId, request("hello", List.of()));
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(translationClient.translate(eq("hello"), eq("ceb"))).thenAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(3, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("release timeout");
+            }
+            return "Kumusta";
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> messageService.translateMessage(
+                    sent.getMessageId(),
+                    buyerId,
+                    translateRequest("ceb")
+            ));
+            assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() -> messageService.translateMessage(
+                    sent.getMessageId(),
+                    sellerId,
+                    translateRequest("ceb")
+            ));
+            release.countDown();
+
+            assertThat(first.get(3, TimeUnit.SECONDS).getTranslatedContent()).isEqualTo("Kumusta");
+            assertThat(second.get(3, TimeUnit.SECONDS).getTranslatedContent()).isEqualTo("Kumusta");
+            verify(translationClient, times(1)).translate("hello", "ceb");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void translateMessage_locksAfterBurstWithoutCache() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        // 전송 레이트리밋과 분리하려고 메시지는 repository에 직접 넣는다
+        List<UUID> messageIds = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            String messageUuid = UUID.randomUUID().toString();
+            messageRepository.save(ChatMessage.builder()
+                    .messageUuid(messageUuid)
+                    .roomUuid(roomUuid)
+                    .senderUuid(buyerId.toString())
+                    .senderRole(com.spark.backend_chat.message.enums.SenderRole.BUYER)
+                    .messageType(com.spark.backend_chat.message.enums.MessageType.TEXT)
+                    .body("m" + i)
+                    .createdAt(Instant.now())
+                    .build());
+            messageIds.add(UUID.fromString(messageUuid));
+        }
+        when(translationClient.translate(anyString(), eq("en"))).thenAnswer(invocation -> "T-" + invocation.getArgument(0));
+
+        for (int i = 0; i < 5; i++) {
+            messageService.translateMessage(messageIds.get(i), sellerId, translateRequest("en"));
+        }
+
+        assertThatThrownBy(() -> messageService.translateMessage(
+                messageIds.get(5),
+                sellerId,
+                translateRequest("en")
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.TRANSLATION_LOCKED);
+        verify(translationClient, times(5)).translate(anyString(), eq("en"));
     }
 
     @Test
@@ -437,6 +589,12 @@ class MessageServiceTest extends MongoTestSupport {
         MessageSendRequest request = new MessageSendRequest();
         setField(request, "content", content);
         setField(request, "mediaKeys", mediaKeys);
+        return request;
+    }
+
+    private MessageTranslateRequest translateRequest(String targetLanguage) throws Exception {
+        MessageTranslateRequest request = new MessageTranslateRequest();
+        setField(request, "targetLanguage", targetLanguage);
         return request;
     }
 

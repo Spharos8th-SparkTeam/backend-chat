@@ -1,9 +1,11 @@
 package com.spark.backend_chat.message.service;
 
+import com.spark.backend_chat.common.client.TranslationClient;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
 import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.document.MessageMedia;
+import com.spark.backend_chat.message.document.MessageTranslation;
 import com.spark.backend_chat.message.dto.request.MessageSendRequest;
 import com.spark.backend_chat.message.dto.request.MessageTranslateRequest;
 import com.spark.backend_chat.message.dto.request.SystemMessageCreateRequest;
@@ -40,6 +42,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -48,7 +53,10 @@ public class MessageService {
 
     private static final int SEND_BURST_LIMIT = 5;
     private static final int SEND_LOCK_SECONDS = 10;
+    private static final int TRANSLATE_BURST_LIMIT = 5;
+    private static final int TRANSLATE_LOCK_SECONDS = 10;
     private static final int PREVIEW_MAX_LENGTH = 100;
+    private static final String TRANSLATION_PROVIDER = "google";
 
     // 테스트에서 방 갱신 실패 후 카드와 안 읽은 수가 같이 되돌아가는지 확인할 때 사용
     private volatile boolean failRoomEffect;
@@ -56,6 +64,9 @@ public class MessageService {
     private final ChatRoomRepository chatRoomRepository;
     private final MessageRepository messageRepository;
     private final MongoTemplate mongoTemplate;
+    private final TranslationClient translationClient;
+    private final ConcurrentHashMap<String, CompletableFuture<String>> inFlightTranslations = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, TranslateRateWindow> translateRateWindows = new ConcurrentHashMap<>();
 
     public List<MessageResponse> getMessages(UUID chatRoomId, UUID memberId) {
         ChatRoom room = requireActiveRoom(chatRoomId, memberId);
@@ -168,7 +179,190 @@ public class MessageService {
             UUID memberId,
             MessageTranslateRequest request
     ) {
-        throw new BusinessException(ErrorCode.FEATURE_NOT_READY);
+        String targetLanguage = normalizeTargetLanguage(request.getTargetLanguage());
+        ChatMessage message = messageRepository.findByMessageUuid(messageId.toString())
+                .orElseThrow(() -> new BusinessException(ErrorCode.MESSAGE_NOT_FOUND));
+        requireActiveRoom(UUID.fromString(message.getRoomUuid()), memberId);
+
+        String body = normalizeBody(message.getBody());
+        if (body == null) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+
+        MessageTranslation cached = findCachedTranslation(message, targetLanguage);
+        if (cached != null) {
+            return toTranslateResponse(messageId, targetLanguage, cached.getText());
+        }
+
+        String translated = translateWithSharedFlight(message, body, targetLanguage, memberId);
+        return toTranslateResponse(messageId, targetLanguage, translated);
+    }
+
+    private String translateWithSharedFlight(
+            ChatMessage message,
+            String body,
+            String targetLanguage,
+            UUID memberId
+    ) {
+        String flightKey = message.getMessageUuid() + "|" + targetLanguage;
+        CompletableFuture<String> created = new CompletableFuture<>();
+        CompletableFuture<String> existing = inFlightTranslations.putIfAbsent(flightKey, created);
+        if (existing != null) {
+            return awaitTranslation(existing);
+        }
+        try {
+            reserveTranslateSlot(memberId);
+            // 대기 중에 다른 요청이 캐시를 채웠을 수 있다
+            ChatMessage latest = messageRepository.findByMessageUuid(message.getMessageUuid())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.MESSAGE_NOT_FOUND));
+            MessageTranslation cached = findCachedTranslation(latest, targetLanguage);
+            if (cached != null) {
+                created.complete(cached.getText());
+                return cached.getText();
+            }
+            String translated = translationClient.translate(body, targetLanguage);
+            MessageTranslation stored = persistTranslation(
+                    message.getMessageUuid(),
+                    targetLanguage,
+                    translated,
+                    Instant.now()
+            );
+            created.complete(stored.getText());
+            return stored.getText();
+        } catch (RuntimeException exception) {
+            created.completeExceptionally(exception);
+            throw exception;
+        } finally {
+            inFlightTranslations.remove(flightKey, created);
+        }
+    }
+
+    private String awaitTranslation(CompletableFuture<String> future) {
+        try {
+            return future.join();
+        } catch (CompletionException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof BusinessException businessException) {
+                throw businessException;
+            }
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new BusinessException(ErrorCode.TRANSLATION_FAILED);
+        }
+    }
+
+    private void reserveTranslateSlot(UUID memberId) {
+        Instant now = Instant.now();
+        String key = memberId.toString();
+        while (true) {
+            TranslateRateWindow current = translateRateWindows.get(key);
+            if (current != null
+                    && current.lockedUntil() != null
+                    && current.lockedUntil().isAfter(now)) {
+                throw new BusinessException(ErrorCode.TRANSLATION_LOCKED);
+            }
+            List<Instant> recent = current == null
+                    ? List.of()
+                    : current.recentAt().stream()
+                    .filter(at -> at.isAfter(now.minusSeconds(1)))
+                    .toList();
+            if (recent.size() >= TRANSLATE_BURST_LIMIT) {
+                TranslateRateWindow locked = new TranslateRateWindow(
+                        recent,
+                        now.plusSeconds(TRANSLATE_LOCK_SECONDS)
+                );
+                if (replaceTranslateWindow(key, current, locked)) {
+                    throw new BusinessException(ErrorCode.TRANSLATION_LOCKED);
+                }
+                continue;
+            }
+            List<Instant> nextRecent = new ArrayList<>(recent);
+            nextRecent.add(now);
+            Instant previousLock = current == null ? null : current.lockedUntil();
+            Instant nextLock = previousLock != null && previousLock.isAfter(now) ? previousLock : null;
+            TranslateRateWindow updated = new TranslateRateWindow(nextRecent, nextLock);
+            if (replaceTranslateWindow(key, current, updated)) {
+                return;
+            }
+        }
+    }
+
+    private boolean replaceTranslateWindow(
+            String key,
+            TranslateRateWindow expected,
+            TranslateRateWindow updated
+    ) {
+        if (expected == null) {
+            return translateRateWindows.putIfAbsent(key, updated) == null;
+        }
+        return translateRateWindows.replace(key, expected, updated);
+    }
+
+    private String normalizeTargetLanguage(String targetLanguage) {
+        if (targetLanguage == null || targetLanguage.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        String normalized = targetLanguage.trim().toLowerCase(Locale.ROOT);
+        // Google이 지원하는 ceb, fil 등 3글자 코드도 허용
+        if (!normalized.matches("^[a-z]{2,3}(-[a-z0-9]{2,8})*$")) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        return normalized;
+    }
+
+    private record TranslateRateWindow(List<Instant> recentAt, Instant lockedUntil) {
+    }
+
+    private MessageTranslation findCachedTranslation(ChatMessage message, String targetLanguage) {
+        if (message.getTranslations() == null) {
+            return null;
+        }
+        return message.getTranslations().stream()
+                .filter(item -> targetLanguage.equalsIgnoreCase(item.getLanguage()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private MessageTranslation persistTranslation(
+            String messageUuid,
+            String targetLanguage,
+            String translatedText,
+            Instant translatedAt
+    ) {
+        MessageTranslation translation = MessageTranslation.builder()
+                .language(targetLanguage)
+                .text(translatedText)
+                .provider(TRANSLATION_PROVIDER)
+                .translatedAt(translatedAt)
+                .build();
+        // translations.language $ne 는 다른 언어가 있으면 잘못 매칭되므로 elemMatch 로 캐시 유무를 본다
+        Query query = Query.query(Criteria.where("message_uuid").is(messageUuid)
+                .and("translations").not().elemMatch(Criteria.where("language").is(targetLanguage)));
+        Update update = new Update().push("translations", translation);
+        var result = mongoTemplate.updateFirst(query, update, ChatMessage.class);
+        if (result.getModifiedCount() > 0) {
+            return translation;
+        }
+        ChatMessage latest = messageRepository.findByMessageUuid(messageUuid)
+                .orElseThrow(() -> new BusinessException(ErrorCode.MESSAGE_NOT_FOUND));
+        MessageTranslation cached = findCachedTranslation(latest, targetLanguage);
+        if (cached != null) {
+            return cached;
+        }
+        throw new BusinessException(ErrorCode.TRANSLATION_FAILED);
+    }
+
+    private MessageTranslateResponse toTranslateResponse(
+            UUID messageId,
+            String targetLanguage,
+            String translatedContent
+    ) {
+        return MessageTranslateResponse.builder()
+                .messageId(messageId)
+                .targetLanguage(targetLanguage)
+                .translatedContent(translatedContent)
+                .build();
     }
 
     private ChatRoom requireActiveRoom(UUID chatRoomId, UUID memberId) {

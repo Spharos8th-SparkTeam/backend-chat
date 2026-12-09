@@ -26,4 +26,5 @@
 ## 구현 단계 메모
 
 - MongoDB Document·컬렉션 설계는 DB 확정 후 반영한다.
-- WebSocket 등 실시간 전송, 번역 API 연동, 미디어 업로드는 DB·API 확정 후 단계적으로 구현한다.
+- WebSocket 등 실시간 전송, 미디어 업로드는 DB·API 확정 후 단계적으로 구현한다.
+- 메시지 번역은 Google Cloud Translation API(Basic v2)를 사용한다.

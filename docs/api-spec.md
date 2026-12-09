@@ -3,7 +3,7 @@
 > 회원 식별은 Gateway 연동 전 `X-Member-UUID` 헤더로 받는다.
 > JWT 검증은 Gateway 책임이며 본 서비스에 Security/JWT를 두지 않는다.
 > 공식 API 시트에는 채팅 구분의 req/res가 아직 없다. 아래 URI는 기능명세서(No.23~25)와 Gateway 경로(`/api/v1/chats/**`)에 맞춘 **잠정 정의**다.
-> 채팅방 생성·목록·나가기·읽음, 메시지 조회·전송·시스템 메시지는 연동됨. 번역은 stub이다.
+> 채팅방 생성·목록·나가기·읽음, 메시지 조회·전송·시스템 메시지·번역은 연동됨.
 
 | 요구사항 이름 | HTTP 메소드 | Version | URI | req | res | 비고 |
 |---|---|---|---|---|---|---|
@@ -14,7 +14,7 @@
 | 메시지 목록 조회 | GET | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID | MessageResponse[] | systemCode, warningCode, purchaseId 포함 |
 | 메시지 전송 | POST | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID<br>body: content, mediaKeys | MessageResponse | media 최대 10. 외부결제·개인정보 문구면 경고 메시지 추가 |
 | 시스템 메시지 생성 | POST | /api/v1 | /chats/{chatRoomId}/system-messages | Header: X-Member-UUID<br>body: systemCode, purchaseId, content | MessageResponse | PURCHASE_REQUEST / PAYMENT_REQUEST / PURCHASE_REJECTED |
-| 메시지 번역 | POST | /api/v1 | /chats/messages/{messageId}/translate | Header: X-Member-UUID<br>body: targetLanguage | MessageTranslateResponse | 번역 제공자 미확정 |
+| 메시지 번역 | POST | /api/v1 | /chats/messages/{messageId}/translate | Header: X-Member-UUID<br>body: targetLanguage | MessageTranslateResponse | Google Cloud Translation API (Basic v2) |
 
 ## 프론트 연동 가능 API (현재)
 
@@ -29,7 +29,7 @@
 | ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}/messages` | 참여자만. 채팅 Mongo `messages` |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys. 1초 5회째 전송 후 10초 제한. 경고 문구면 시스템 경고 추가 |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/system-messages` | 구매 카드. body: `systemCode`, `purchaseId`, `content` |
-| ❌ 아직 | POST | `/api/v1/chats/messages/{messageId}/translate` | stub: `FEATURE_NOT_READY(501, 5100)` |
+| ✅ 가능 | POST | `/api/v1/chats/messages/{messageId}/translate` | Google Translation. body: `targetLanguage`(예: `en`, `ko`, `ceb`). 같은 언어는 캐시. 캐시 miss는 회원당 1초 5회 후 10초 제한. Google 키는 `x-goog-api-key` 헤더 |
 
 ## stub / 구현 동작
 
@@ -40,7 +40,7 @@
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
 - 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장
 - 시스템 메시지: 참여자가 `systemCode` + `purchaseId`로 구매 카드 저장. 상대 unread 증가
-- 메시지 번역: `FEATURE_NOT_READY(501, 5100)`
+- 메시지 번역: 참여자만 가능. 본문 없는(미디어만) 메시지는 `INVALID_REQUEST(400, 4002)`. 같은 `targetLanguage`는 `translations` 캐시를 반환. 캐시 miss 시 Google Cloud Translation Basic(v2)를 `x-goog-api-key` 헤더로 호출하고 `provider=google`로 저장. 같은 메시지·언어의 동시 요청은 in-flight 결과를 공유한다. 회원당 최근 1초 Google 호출 시도 5회면 `TRANSLATION_LOCKED(429, 9001)`로 10초 제한. API 키 누락·외부 실패는 `TRANSLATION_FAILED(502, 5021)`. 언어 코드는 `en`, `ceb`처럼 2~3글자(+옵션 지역) 허용
 
 ## 진행 상태
 
@@ -48,12 +48,12 @@
 |---|---|
 | 환경 설정 | 완료 |
 | 기능·API 문서 반영 | 완료 |
-| API 골격 / stub | 번역 stub |
+| API 골격 / stub | 완료 |
 | MongoDB Document | 완료 |
 | 채팅방 목록·나가기 | 완료 |
 | 채팅방 생성 | 완료 (상품 판매자 UUID 일치 확인) |
 | 메시지 조회·전송 | 완료 |
 | 읽음·안 읽은 수 | 완료 |
 | 시스템 메시지·전송 경고 | 완료 |
-| 메시지 번역 | 번역 제공자 확정 후 |
-| 실시간(WebSocket)·번역·미디어 | 이후 단계 |
+| 메시지 번역 | 완료 (Google Cloud Translation) |
+| 실시간(WebSocket)·미디어 | 이후 단계 |
