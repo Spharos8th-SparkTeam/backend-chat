@@ -42,7 +42,7 @@
 - 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장
 - 시스템 메시지: 참여자가 `systemCode` + `purchaseId`로 구매 카드 저장. 상대 unread 증가
 - 메시지 번역: `FEATURE_NOT_READY(501, 5100)`
-- 실시간: `ws://게이트웨이/ws`로 STOMP 연결. `CONNECT` 헤더 `Authorization: Bearer {accessToken}`. 구독은 참여 중인 방의 `/topic/rooms/{chatRoomId}`만. `SEND`는 거절하고 메시지 저장은 `POST /messages`가 담당한다. 저장에 성공한 사용자 메시지, 경고 메시지, 새 시스템 메시지를 같은 경로로 푸시한다. 본문은 `MessageResponse`와 같다.
+- 실시간: `ws://게이트웨이/ws`로 STOMP 연결. Gateway develop의 `backend-chat-websocket` 라우트가 `/ws`,`/ws/**`(Upgrade: websocket)를 `lb:ws://backend-chat`으로 넘긴다. `CONNECT` 헤더 `Authorization: Bearer {accessToken}`. 구독은 참여 중인 방의 `/topic/rooms/{chatRoomId}`만. 방 나가기 후 늦게 등록된 구독은 구독 완료 시점에 다시 참여자를 확인해 회수한다. 같은 세션 publish 순서는 `setPreservePublishOrder(true)`로 유지한다. `SEND`는 거절하고 메시지 저장은 `POST /messages`가 담당한다. 저장에 성공한 사용자 메시지, 경고 메시지, 새 시스템 메시지를 같은 경로로 푸시한다. 본문은 `MessageResponse`와 같다.
 
 ## 진행 상태
 

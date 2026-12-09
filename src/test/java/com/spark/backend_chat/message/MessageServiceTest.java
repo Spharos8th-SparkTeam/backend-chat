@@ -422,6 +422,7 @@ class MessageServiceTest extends MongoTestSupport {
 
     @Test
     void warningIsPublishedAfterTheSavedMessage() throws Exception {
+        // publish 호출 순서. 같은 세션 수신 순서는 WebSocketConfig setPreservePublishOrder(true)가 보장한다
         UUID buyerId = UUID.randomUUID();
         UUID sellerId = UUID.randomUUID();
         roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();

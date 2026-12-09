@@ -22,6 +22,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
+        // 같은 세션으로 연속 publish 한 사용자 메시지·경고의 수신 순서를 유지한다
+        registry.setPreservePublishOrder(true);
         registry.enableSimpleBroker("/topic");
     }
 
