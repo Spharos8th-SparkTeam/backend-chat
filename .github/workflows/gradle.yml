@@ -91,25 +91,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $running = docker inspect -f "{{.State.Running}}" chat-service
           if ($LASTEXITCODE -ne 0 -or $running -ne "true") { exit 1 }
-          # Spring Boot 기동(수 초)보다 curl이 먼저 돌면 실패한다. 성공할 때까지 재시도한다.
-          $healthy = $false
-          for ($i = 1; $i -le 20; $i++) {
-            docker run --rm --network spharos curlimages/curl:8.5.0 `
-              --fail --silent --show-error --max-time 5 `
-              http://chat-service:8085/v3/api-docs
-            if ($LASTEXITCODE -eq 0) {
-              $healthy = $true
-              break
-            }
-            $stillRunning = docker inspect -f "{{.State.Running}}" chat-service
-            if ($stillRunning -ne "true") {
-              docker logs --tail 80 chat-service
-              exit 1
-            }
-            Start-Sleep -Seconds 3
-          }
-          if (-not $healthy) {
-            docker logs --tail 80 chat-service
+          # curl --retry 기본값은 Connection refused를 재시도하지 않는다.
+          docker run --rm --network spharos curlimages/curl:8.5.0 `
+            --fail --silent --show-error `
+            --retry 20 --retry-delay 3 --retry-connrefused `
+            --connect-timeout 3 --max-time 5 `
+            http://chat-service:8085/v3/api-docs
+          if ($LASTEXITCODE -ne 0) {
+            docker logs --tail 200 chat-service
             exit 1
           }
 
@@ -180,22 +169,12 @@ jobs:
             test "$(docker inspect -f '{{.State.Running}}' chat-service)" = true
             docker ps --filter "name=^/chat-service$"
             docker logs --tail 50 chat-service
-            # Spring Boot 기동보다 헬스체크가 먼저면 실패하므로 재시도한다
-            healthy=0
-            for i in $(seq 1 20); do
-              if docker run --rm --network spharos curlimages/curl:8.5.0 \
-                --fail --silent --show-error --max-time 5 \
-                http://chat-service:8085/v3/api-docs > /dev/null; then
-                healthy=1
-                break
-              fi
-              if [ "$(docker inspect -f '{{.State.Running}}' chat-service)" != "true" ]; then
-                docker logs --tail 80 chat-service
+            # curl --retry 기본값은 Connection refused를 재시도하지 않는다.
+            docker run --rm --network spharos curlimages/curl:8.5.0 \
+              --fail --silent --show-error \
+              --retry 20 --retry-delay 3 --retry-connrefused \
+              --connect-timeout 3 --max-time 5 \
+              http://chat-service:8085/v3/api-docs > /dev/null || {
+                docker logs --tail 200 chat-service
                 exit 1
-              fi
-              sleep 3
-            done
-            if [ "$healthy" -ne 1 ]; then
-              docker logs --tail 80 chat-service
-              exit 1
-            fi
+              }
