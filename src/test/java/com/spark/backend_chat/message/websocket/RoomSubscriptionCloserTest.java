@@ -1,6 +1,7 @@
 package com.spark.backend_chat.message.websocket;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
@@ -10,6 +11,7 @@ import org.springframework.messaging.simp.user.SimpSession;
 import org.springframework.messaging.simp.user.SimpSubscription;
 import org.springframework.messaging.simp.user.SimpUser;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
+import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
 
 import java.util.Set;
 import java.util.UUID;
@@ -17,6 +19,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +32,7 @@ class RoomSubscriptionCloserTest {
         String destination = ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId;
         SimpUserRegistry userRegistry = mock(SimpUserRegistry.class);
         MessageChannel clientInboundChannel = mock(MessageChannel.class);
+        ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
         SimpUser user = mock(SimpUser.class);
         SimpSubscription firstRoom = subscription("sub-1", destination);
         SimpSubscription secondRoom = subscription("sub-2", destination);
@@ -39,10 +43,10 @@ class RoomSubscriptionCloserTest {
         when(user.getSessions()).thenReturn(Set.of(firstTab, secondTab));
         when(clientInboundChannel.send(any())).thenReturn(true);
 
-        new RoomSubscriptionCloser(userRegistry, clientInboundChannel).close(roomId, memberId);
+        new RoomSubscriptionCloser(userRegistry, clientInboundChannel, eventPublisher).close(roomId, memberId);
 
         var sent = org.mockito.ArgumentCaptor.forClass(Message.class);
-        verify(clientInboundChannel, org.mockito.Mockito.times(2)).send(sent.capture());
+        verify(clientInboundChannel, times(2)).send(sent.capture());
         assertThat(sent.getAllValues())
                 .extracting(RoomSubscriptionCloserTest::subscriptionId)
                 .containsExactlyInAnyOrder("sub-1", "sub-2");
@@ -51,6 +55,7 @@ class RoomSubscriptionCloserTest {
             assertThat(accessor.getCommand()).isEqualTo(StompCommand.UNSUBSCRIBE);
             assertThat(accessor.getDestination()).isEqualTo(destination);
         });
+        verify(eventPublisher, times(2)).publishEvent(any(SessionUnsubscribeEvent.class));
     }
 
     private static SimpSession session(String sessionId, Set<SimpSubscription> subscriptions) {

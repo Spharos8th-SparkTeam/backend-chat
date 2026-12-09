@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,8 +31,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * SUBSCRIBE 권한 통과 후 구독 등록 전에 leave/close가 끼어도,
- * SessionSubscribeEvent 시점에 늦게 등록된 구독이 회수되는지 검증한다.
+ * SessionSubscribeEvent 시점에 registry가 비어 있어도, 브로커 등록 후 재검증으로
+ * 늦게 올라온 구독이 회수되는지 검증한다.
  */
 class RoomSubscriptionRaceTest {
 
@@ -46,7 +47,23 @@ class RoomSubscriptionRaceTest {
         ChatRoomRepository chatRoomRepository = mock(ChatRoomRepository.class);
         SimpUserRegistry userRegistry = mock(SimpUserRegistry.class);
         AtomicReference<SimpUser> currentUser = new AtomicReference<>();
-        when(userRegistry.getUser(memberId.toString())).thenAnswer(invocation -> currentUser.get());
+        AtomicInteger registryLookups = new AtomicInteger();
+        when(userRegistry.getUser(memberId.toString())).thenAnswer(invocation -> {
+            // 이벤트 직후 몇 번은 미등록 → 이후 late subscription 등장
+            if (registryLookups.incrementAndGet() < 3) {
+                return currentUser.get();
+            }
+            SimpSubscription lateSub = mock(SimpSubscription.class);
+            when(lateSub.getId()).thenReturn(subscriptionId);
+            when(lateSub.getDestination()).thenReturn(destination);
+            SimpSession session = mock(SimpSession.class);
+            when(session.getId()).thenReturn(sessionId);
+            when(session.getSubscriptions()).thenReturn(Set.of(lateSub));
+            SimpUser user = mock(SimpUser.class);
+            when(user.getSessions()).thenReturn(Set.of(session));
+            currentUser.set(user);
+            return user;
+        });
 
         MessageChannel inbound = mock(MessageChannel.class);
         AtomicReference<Message<?>> unsubscribed = new AtomicReference<>();
@@ -55,8 +72,19 @@ class RoomSubscriptionRaceTest {
             return true;
         });
 
-        RoomSubscriptionCloser closer = new RoomSubscriptionCloser(userRegistry, inbound);
-        RoomSubscriptionGuard guard = new RoomSubscriptionGuard(chatRoomRepository, closer);
+        RoomSubscriptionCloser closer = new RoomSubscriptionCloser(
+                userRegistry,
+                inbound,
+                (event) -> {
+                }
+        );
+        RoomSubscriptionGuard guard = new RoomSubscriptionGuard(
+                chatRoomRepository,
+                closer,
+                userRegistry,
+                10,
+                1
+        );
 
         ChatRoom leftRoom = ChatRoom.builder()
                 .roomUuid(roomId.toString())
@@ -75,18 +103,7 @@ class RoomSubscriptionRaceTest {
         closer.close(roomId, memberId);
         assertThat(unsubscribed.get()).isNull();
 
-        // 그 다음 구독이 등록된 뒤 SessionSubscribeEvent
-        SimpSubscription lateSub = mock(SimpSubscription.class);
-        when(lateSub.getId()).thenReturn(subscriptionId);
-        when(lateSub.getDestination()).thenReturn(destination);
-        SimpSession session = mock(SimpSession.class);
-        when(session.getId()).thenReturn(sessionId);
-        when(session.getSubscriptions()).thenReturn(Set.of(lateSub));
-        SimpUser user = mock(SimpUser.class);
-        when(user.getSessions()).thenReturn(Set.of(session));
-        currentUser.set(user);
-
-        guard.onSubscribe(subscribeEvent(memberId, roomId));
+        guard.onSubscribe(subscribeEvent(memberId, roomId, sessionId, subscriptionId));
 
         assertThat(unsubscribed.get()).isNotNull();
         StompHeaderAccessor accessor = StompHeaderAccessor.wrap(unsubscribed.get());
@@ -95,9 +112,16 @@ class RoomSubscriptionRaceTest {
         assertThat(accessor.getDestination()).isEqualTo(destination);
     }
 
-    private static SessionSubscribeEvent subscribeEvent(UUID memberId, UUID roomId) {
+    private static SessionSubscribeEvent subscribeEvent(
+            UUID memberId,
+            UUID roomId,
+            String sessionId,
+            String subscriptionId
+    ) {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         accessor.setDestination(ChatMessageBroadcaster.ROOM_TOPIC_PREFIX + roomId);
+        accessor.setSessionId(sessionId);
+        accessor.setSubscriptionId(subscriptionId);
         accessor.setUser(new Principal() {
             @Override
             public String getName() {
