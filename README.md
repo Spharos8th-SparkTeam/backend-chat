@@ -59,7 +59,7 @@ backend-chat
 
 - JDK 17
 - MongoDB (로컬 `localhost:27017`, 데이터베이스 `respark_chat`)
-- `.env.example`을 참고해 로컬 `.env`를 구성한다
+- `.env.example`을 참고해 프로젝트 루트에 로컬 `.env`를 구성한다 (`spring.config.import`로 자동 로드, 없어도 기동 가능)
 
 ### 환경변수
 
