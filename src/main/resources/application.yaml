@@ -24,3 +24,10 @@ eureka:
       defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
   instance:
     prefer-ip-address: true
+
+# frontend-user 117: objectKey = {prefix}/{memberId}/{uuid}.{ext}
+chat:
+  media:
+    object-key-prefix: ${CHAT_MEDIA_KEY_PREFIX:chat}
+    # 설정 시 MessageResponse.mediaUrls = base + objectKey (버킷/CDN이 공개 GET 가능한 경우)
+    public-base-url: ${CHAT_MEDIA_PUBLIC_BASE_URL:}

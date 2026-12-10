@@ -3,6 +3,7 @@ package com.spark.backend_chat.message.service;
 import com.spark.backend_chat.common.client.TranslationClient;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
+import com.spark.backend_chat.common.media.ChatObjectKeyPolicy;
 import com.spark.backend_chat.message.document.ChatMessage;
 import com.spark.backend_chat.message.document.MessageMedia;
 import com.spark.backend_chat.message.document.MessageTranslation;
@@ -67,6 +68,7 @@ public class MessageService {
     private final MongoTemplate mongoTemplate;
     private final ChatMessageBroadcaster chatMessageBroadcaster;
     private final TranslationClient translationClient;
+    private final ChatObjectKeyPolicy chatObjectKeyPolicy;
     private final ConcurrentHashMap<String, CompletableFuture<String>> inFlightTranslations = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TranslateRateWindow> translateRateWindows = new ConcurrentHashMap<>();
 
@@ -85,7 +87,7 @@ public class MessageService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
 
         String body = normalizeBody(request.getContent());
-        List<MessageMedia> media = toMedia(request.getMediaKeys());
+        List<MessageMedia> media = toMedia(request.getMediaKeys(), memberUuid);
         if (body == null && media.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
@@ -611,7 +613,7 @@ public class MessageService {
         return content.trim();
     }
 
-    private List<MessageMedia> toMedia(List<String> mediaKeys) {
+    private List<MessageMedia> toMedia(List<String> mediaKeys, String senderMemberId) {
         if (mediaKeys == null || mediaKeys.isEmpty()) {
             return List.of();
         }
@@ -619,12 +621,10 @@ public class MessageService {
         Instant purgeAt = Instant.now().plus(90, ChronoUnit.DAYS);
         int sortOrder = 0;
         for (String mediaKey : mediaKeys) {
-            if (mediaKey == null || mediaKey.isBlank()) {
-                throw new BusinessException(ErrorCode.INVALID_REQUEST);
-            }
-            String extension = extensionOf(mediaKey.trim());
+            String objectKey = chatObjectKeyPolicy.requireOwnedObjectKey(mediaKey, senderMemberId);
+            String extension = chatObjectKeyPolicy.extensionOf(objectKey);
             media.add(MessageMedia.builder()
-                    .objectKey(mediaKey.trim())
+                    .objectKey(objectKey)
                     .fileType(fileTypeOf(extension))
                     .fileExt(extension)
                     .fileSize(null)
@@ -634,19 +634,6 @@ public class MessageService {
             sortOrder++;
         }
         return media;
-    }
-
-    private String extensionOf(String objectKey) {
-        int dot = objectKey.lastIndexOf('.');
-        if (dot < 0 || dot == objectKey.length() - 1) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        }
-        String extension = objectKey.substring(dot + 1).toLowerCase(Locale.ROOT);
-        if (!extension.equals("png") && !extension.equals("jpg") && !extension.equals("jpeg")
-                && !extension.equals("mp4") && !extension.equals("mov")) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        }
-        return extension;
     }
 
     private MediaFileType fileTypeOf(String extension) {
@@ -760,6 +747,7 @@ public class MessageService {
                 .senderId(message.getSenderUuid() == null ? null : UUID.fromString(message.getSenderUuid()))
                 .content(message.getBody())
                 .mediaKeys(mediaKeys)
+                .mediaUrls(chatObjectKeyPolicy.toMediaUrls(mediaKeys))
                 .systemCode(message.getSystemCode())
                 .warningCode(message.getWarningCode())
                 .purchaseId(message.getPurchaseUuid() == null ? null : UUID.fromString(message.getPurchaseUuid()))

@@ -266,7 +266,7 @@ class MessageServiceTest extends MongoTestSupport {
         MessageResponse mediaOnly = messageService.sendMessage(
                 roomId,
                 buyerId,
-                request(null, List.of("photo.png"))
+                request(null, List.of(chatMediaKey(buyerId)))
         );
 
         assertThatThrownBy(() -> messageService.translateMessage(
@@ -371,11 +371,20 @@ class MessageServiceTest extends MongoTestSupport {
         UUID buyerId = UUID.randomUUID();
         UUID sellerId = UUID.randomUUID();
         roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        String objectKey = chatMediaKey(buyerId);
 
-        messageService.sendMessage(UUID.fromString(roomUuid), buyerId, request(null, List.of("photo.png")));
+        MessageResponse sent = messageService.sendMessage(
+                UUID.fromString(roomUuid),
+                buyerId,
+                request(null, List.of(objectKey))
+        );
+
+        assertThat(sent.getMediaKeys()).containsExactly(objectKey);
+        assertThat(sent.getMediaUrls()).containsExactly("https://cdn.example.com/" + objectKey);
 
         ChatMessage storedMessage = messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid).get(0);
         assertThat(storedMessage.getMedia()).hasSize(1);
+        assertThat(storedMessage.getMedia().get(0).getObjectKey()).isEqualTo(objectKey);
         assertThat(storedMessage.getMedia().get(0).getFileSize()).isNull();
         Document media = mongoTemplate.getCollection("messages")
                 .find(new Document("room_uuid", roomUuid))
@@ -384,6 +393,43 @@ class MessageServiceTest extends MongoTestSupport {
                 .get(0);
         assertThat(media).containsKey("file_size");
         assertThat(media.get("file_size")).isNull();
+    }
+
+    @Test
+    void sendMessage_rejectsForeignOrMalformedMediaKey() throws Exception {
+        UUID buyerId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
+        UUID roomId = UUID.fromString(roomUuid);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of(chatMediaKey(sellerId)))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("photo.png"))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("product/" + buyerId + "/" + UUID.randomUUID() + ".png"))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThat(messageRepository.findByRoomUuidOrderByCreatedAtAsc(roomUuid)).isEmpty();
     }
 
     @Test
@@ -622,6 +668,10 @@ class MessageServiceTest extends MongoTestSupport {
         setField(request, "purchaseId", purchaseId);
         setField(request, "content", content);
         return request;
+    }
+
+    private String chatMediaKey(UUID memberId) {
+        return "chat/" + memberId + "/" + UUID.randomUUID() + ".png";
     }
 
     private MessageSendRequest request(String content, List<String> mediaKeys) throws Exception {
