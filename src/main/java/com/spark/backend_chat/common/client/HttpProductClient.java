@@ -8,7 +8,9 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.math.BigDecimal;
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 @Component
@@ -42,7 +44,7 @@ public class HttpProductClient implements ProductClient {
     }
 
     @Override
-    public UUID getSellerId(UUID productId) {
+    public ProductSnapshot getProduct(UUID productId) {
         try {
             ProductDetail body = restClient.get()
                     .uri("/api/v1/products/{productId}", productId)
@@ -51,10 +53,20 @@ public class HttpProductClient implements ProductClient {
                         throw new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED);
                     })
                     .body(ProductDetail.class);
-            if (body == null || body.sellerUuid() == null || body.sellerUuid().isBlank()) {
+            if (body == null || body.productUuid() == null || body.sellerUuid() == null || body.price() == null) {
                 throw new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED);
             }
-            return UUID.fromString(body.sellerUuid());
+            if (body.title() == null || body.title().isBlank()) {
+                throw new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED);
+            }
+            return new ProductSnapshot(
+                    body.productUuid(),
+                    body.title(),
+                    body.price(),
+                    body.sellerUuid(),
+                    body.status(),
+                    ProductThumbnailPicker.pick(body.medias())
+            );
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -62,6 +74,16 @@ public class HttpProductClient implements ProductClient {
         }
     }
 
-    private record ProductDetail(String sellerUuid) {
+    private record ProductDetail(
+            UUID productUuid,
+            String title,
+            BigDecimal price,
+            String status,
+            UUID sellerUuid,
+            List<ProductMedia> medias
+    ) {
+    }
+
+    private record ProductMedia(String fileName, Integer sortOrder) implements ProductThumbnailPicker.MediaRef {
     }
 }
