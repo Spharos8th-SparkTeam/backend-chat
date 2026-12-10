@@ -1,0 +1,19 @@
+GATEWAY_INTERNAL_TOKEN_SECRET: ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=
+JWT_SECRET_BASE64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+
+clients:
+  product-base-url: http://backend-product
+  google-translate:
+    base-url: https://translation.googleapis.com
+    api-key: test-google-translate-api-key
+
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false
+
+spring:
+  cloud:
+    discovery:
+      enabled: false

@@ -1,0 +1,214 @@
+name: Java CI with Gradle
+
+on:
+  pull_request:
+    types: [closed]
+    branches: ["main", "develop"]
+
+permissions:
+  contents: read
+
+jobs:
+  CI-CD:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: docker build & docker hub push
+        run: |
+          echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+          docker build -t "${{ secrets.DOCKER_USERNAME }}/chat-service:${{ github.run_number }}" .
+          docker push "${{ secrets.DOCKER_USERNAME }}/chat-service:${{ github.run_number }}"
+
+  Deploy-Dev:
+    needs: CI-CD
+    if: github.event.pull_request.base.ref == 'develop'
+    runs-on: [self-hosted, Windows, X64]
+    steps:
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Deploy to develop
+        shell: powershell
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          IMAGE_TAG: ${{ github.run_number }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI_DEV }}
+          GATEWAY_INTERNAL_TOKEN_SECRET: ${{ secrets.GATEWAY_INTERNAL_TOKEN_SECRET_DEV }}
+          JWT_SECRET_BASE64: ${{ secrets.JWT_SECRET_BASE64 }}
+          JWT_ISSUER: ${{ secrets.JWT_ISSUER_DEV }}
+          JWT_AUDIENCE: ${{ secrets.JWT_AUDIENCE_DEV }}
+          GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY_DEV }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ([string]::IsNullOrWhiteSpace($env:MONGODB_URI)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:GATEWAY_INTERNAL_TOKEN_SECRET)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_SECRET_BASE64)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_ISSUER)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:JWT_AUDIENCE)) { exit 1 }
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_TRANSLATE_API_KEY)) { exit 1 }
+          $image = "$env:DOCKER_USERNAME/chat-service:$env:IMAGE_TAG"
+          docker pull $image
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $network = @(
+            docker network ls --format "{{.Name}}" |
+            Where-Object { $_ -eq "spharos" }
+          )
+          if ($network.Count -eq 0) {
+            docker network create spharos
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $container = @(
+            docker ps -a --filter "name=chat-service" --format "{{.Names}}" |
+            Where-Object { $_ -eq "chat-service" }
+          )
+          if ($container.Count -gt 0) {
+            docker rm -f chat-service
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          docker run -d `
+            --name chat-service `
+            --restart unless-stopped `
+            --network spharos `
+            -e "MONGODB_URI=$env:MONGODB_URI" `
+            -e "GATEWAY_INTERNAL_TOKEN_SECRET=$env:GATEWAY_INTERNAL_TOKEN_SECRET" `
+            -e "JWT_SECRET_BASE64=$env:JWT_SECRET_BASE64" `
+            -e "JWT_ISSUER=$env:JWT_ISSUER" `
+            -e "JWT_AUDIENCE=$env:JWT_AUDIENCE" `
+            -e "GOOGLE_TRANSLATE_API_KEY=$env:GOOGLE_TRANSLATE_API_KEY" `
+            -e SPRING_PROFILES_ACTIVE=dev `
+            -e EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/ `
+            -e EUREKA_INSTANCE_PREFER_IP_ADDRESS=true `
+            $image
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $running = docker inspect -f "{{.State.Running}}" chat-service
+          if ($LASTEXITCODE -ne 0 -or $running -ne "true") { exit 1 }
+          # SERVER_PORT 미주입 → 기본 0(동적). 로그에서 실제 포트를 읽는다.
+          $port = $null
+          for ($i = 1; $i -le 20; $i++) {
+            $logs = docker logs chat-service 2>&1 | Out-String
+            if ($logs -match 'Tomcat started on port (\d+)') {
+              $port = $Matches[1]
+              break
+            }
+            $stillRunning = docker inspect -f "{{.State.Running}}" chat-service
+            if ($stillRunning -ne "true") {
+              docker logs --tail 200 chat-service
+              exit 1
+            }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $port) {
+            docker logs --tail 200 chat-service
+            exit 1
+          }
+          # curl --retry 기본값은 Connection refused를 재시도하지 않는다.
+          docker run --rm --network spharos curlimages/curl:8.5.0 `
+            --fail --silent --show-error `
+            --retry 20 --retry-delay 3 --retry-connrefused `
+            --connect-timeout 3 --max-time 5 `
+            "http://chat-service:$port/v3/api-docs"
+          if ($LASTEXITCODE -ne 0) {
+            docker logs --tail 200 chat-service
+            exit 1
+          }
+
+      - name: Check chat-service Container
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          docker ps --filter "name=^/chat-service$"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $running = docker inspect -f "{{.State.Running}}" chat-service
+          if ($LASTEXITCODE -ne 0 -or $running -ne "true") { exit 1 }
+
+  Deploy-Prod:
+    needs: CI-CD
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy Chat Service to AWS
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          IMAGE_TAG: ${{ github.run_number }}
+          MONGODB_URI: ${{ secrets.MONGODB_URI_PROD }}
+          GATEWAY_INTERNAL_TOKEN_SECRET: ${{ secrets.GATEWAY_INTERNAL_TOKEN_SECRET_PROD }}
+          JWT_SECRET_BASE64: ${{ secrets.JWT_SECRET_BASE64_PROD }}
+          JWT_ISSUER: ${{ secrets.JWT_ISSUER_PROD }}
+          JWT_AUDIENCE: ${{ secrets.JWT_AUDIENCE_PROD }}
+          GOOGLE_TRANSLATE_API_KEY: ${{ secrets.GOOGLE_TRANSLATE_API_KEY_PROD }}
+        with:
+          host: ${{ secrets.HOST_EC2 }}
+          username: ubuntu
+          key: ${{ secrets.EC2_KEY }}
+          port: 22
+          envs: DOCKER_USERNAME,DOCKER_PASSWORD,IMAGE_TAG,MONGODB_URI,GATEWAY_INTERNAL_TOKEN_SECRET,JWT_SECRET_BASE64,JWT_ISSUER,JWT_AUDIENCE,GOOGLE_TRANSLATE_API_KEY
+          script: |
+            set -eu
+            IMAGE="$DOCKER_USERNAME/chat-service:$IMAGE_TAG"
+            : "${MONGODB_URI:?MongoDB URI missing}"
+            : "${GATEWAY_INTERNAL_TOKEN_SECRET:?internal signing key missing}"
+            : "${JWT_SECRET_BASE64:?JWT secret missing}"
+            : "${JWT_ISSUER:?JWT issuer missing}"
+            : "${JWT_AUDIENCE:?JWT audience missing}"
+            : "${GOOGLE_TRANSLATE_API_KEY:?Google Translate API key missing}"
+            echo "$DOCKER_PASSWORD" | docker login \
+              -u "$DOCKER_USERNAME" \
+              --password-stdin
+            docker pull "$IMAGE"
+            docker network inspect spharos >/dev/null 2>&1 \
+              || docker network create spharos
+            docker rm -f chat-service 2>/dev/null || true
+            docker run -d \
+              --name chat-service \
+              --restart unless-stopped \
+              --network spharos \
+              -e MONGODB_URI \
+              -e GATEWAY_INTERNAL_TOKEN_SECRET \
+              -e JWT_SECRET_BASE64 \
+              -e JWT_ISSUER \
+              -e JWT_AUDIENCE \
+              -e GOOGLE_TRANSLATE_API_KEY \
+              -e SPRING_PROFILES_ACTIVE=prod \
+              -e EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka:8761/eureka/ \
+              -e EUREKA_INSTANCE_PREFER_IP_ADDRESS=true \
+              "$IMAGE"
+            test "$(docker inspect -f '{{.State.Running}}' chat-service)" = true
+            docker ps --filter "name=^/chat-service$"
+            docker logs --tail 50 chat-service
+            # SERVER_PORT 미주입 → 기본 0(동적). 로그에서 실제 포트를 읽는다.
+            port=""
+            for i in $(seq 1 20); do
+              port="$(docker logs chat-service 2>&1 | sed -n 's/.*Tomcat started on port \([0-9][0-9]*\).*/\1/p' | tail -n 1)"
+              if [ -n "$port" ]; then
+                break
+              fi
+              if [ "$(docker inspect -f '{{.State.Running}}' chat-service)" != "true" ]; then
+                docker logs --tail 200 chat-service
+                exit 1
+              fi
+              sleep 3
+            done
+            if [ -z "$port" ]; then
+              docker logs --tail 200 chat-service
+              exit 1
+            fi
+            # curl --retry 기본값은 Connection refused를 재시도하지 않는다.
+            docker run --rm --network spharos curlimages/curl:8.5.0 \
+              --fail --silent --show-error \
+              --retry 20 --retry-delay 3 --retry-connrefused \
+              --connect-timeout 3 --max-time 5 \
+              "http://chat-service:${port}/v3/api-docs" > /dev/null || {
+                docker logs --tail 200 chat-service
+                exit 1
+              }
