@@ -42,6 +42,13 @@ public class ChatRoom {
     @Field("product_thumbnail_key")
     private String productThumbnailKey;
 
+    /**
+     * 상품 스냅샷 backfill을 한 번이라도 시도한 시각.
+     * 실패(삭제된 상품 등)여도 남겨 목록/상세마다 상품 API를 다시 치지 않는다.
+     */
+    @Field("product_snapshot_attempted_at")
+    private Instant productSnapshotAttemptedAt;
+
     @Field("buyer_uuid")
     private String buyerUuid;
 

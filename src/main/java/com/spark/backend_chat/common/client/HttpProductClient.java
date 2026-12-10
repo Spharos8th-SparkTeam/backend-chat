@@ -10,7 +10,6 @@ import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
 import java.net.URI;
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -66,24 +65,13 @@ public class HttpProductClient implements ProductClient {
                     body.price(),
                     body.sellerUuid(),
                     body.status(),
-                    thumbnail(body.medias())
+                    ProductThumbnailPicker.pick(body.medias())
             );
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {
             throw new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED);
         }
-    }
-
-    private String thumbnail(List<ProductMedia> medias) {
-        if (medias == null) {
-            return null;
-        }
-        return medias.stream()
-                .filter(media -> media.fileName() != null && !media.fileName().isBlank())
-                .min(Comparator.comparingInt(media -> media.sortOrder() == null ? Integer.MAX_VALUE : media.sortOrder()))
-                .map(ProductMedia::fileName)
-                .orElse(null);
     }
 
     private record ProductDetail(
@@ -96,6 +84,6 @@ public class HttpProductClient implements ProductClient {
     ) {
     }
 
-    private record ProductMedia(String fileName, Integer sortOrder) {
+    private record ProductMedia(String fileName, Integer sortOrder) implements ProductThumbnailPicker.MediaRef {
     }
 }

@@ -36,9 +36,9 @@
 
 ## stub / 구현 동작
 
-- 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환. `unreadCount`는 요청자 기준. 상품 스냅샷이 비어 있으면 상품 API로 backfill 후 저장
+- 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환. `unreadCount`는 요청자 기준. 스냅샷이 없고 `product_snapshot_attempted_at`도 없으면 상품 API로 1회 backfill. 실패해도 방은 반환하고 시도 시각만 남겨 재호출하지 않음. 응답 `productTitle`/`productPrice`/`productThumbnailKey`는 null 가능(채팅 API 이름. DB·구매 쪽 금액 필드는 `productPriceAmount`)
 - 채팅방 생성: `GET /api/v1/products/{productUuid}`로 구매와 동일한 스냅샷(title/price/seller/thumbnail)을 받아 `sellerId` 검증 후 `chat_room`에 저장. 같은 상품·구매자 방은 재사용. thumbnail 없어도 생성 가능(null). 판매자 불일치는 `INVALID_REQUEST(400, 4002)`. 상품 조회 실패·필수 필드(title/price/seller) 누락은 `PRODUCT_LOOKUP_FAILED(502, 5020)`. 나간 구매자의 재생성은 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
-- 채팅방 단건: 활성 참여자만. 스냅샷 없으면 backfill. 기존 `productId`/`sellerId`/`buyerId` 필드는 유지(구매 서비스 하위호환)
+- 채팅방 단건: 활성 참여자만. 스냅샷 없으면 목록과 같은 1회 backfill. 잘못된 `product_uuid`는 502 대신 카드 null + 시도 표시. 기존 `productId`/`sellerId`/`buyerId` 필드는 유지(구매 서비스 하위호환)
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
 - 채팅방 읽음: 요청자 `unread_count`만 0
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
