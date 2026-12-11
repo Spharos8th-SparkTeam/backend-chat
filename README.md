@@ -92,6 +92,7 @@ gradlew.bat bootRun
 - 로컬 서버 포트: 기본 `0` (동적 할당). 고정하려면 `SERVER_PORT` 설정
 - Dev/Prod: Docker에 `SERVER_PORT`를 넣지 않는다. Gateway는 Eureka의 등록 포트로 라우팅한다
 - Swagger UI: 기동 로그의 포트 기준 `http://localhost:{port}/swagger-ui/index.html`
+- Swagger Authorize: `X-Member-UUID`에 테스트 회원 UUID만 넣는다 (JWT Bearer 아님)
 
 ## 협업 및 Git 브랜치 전략
 
