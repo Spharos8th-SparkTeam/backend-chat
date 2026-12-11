@@ -13,25 +13,40 @@ import org.springframework.context.annotation.Configuration;
 public class SwaggerConfig {
 
     public static final String MEMBER_UUID_AUTH = "memberUuidHeader";
+    public static final String INTERNAL_TOKEN_AUTH = "internalTokenHeader";
 
     @Bean
     public OpenAPI openAPI() {
         return new OpenAPI()
                 .info(new Info()
                         .title("backend-chat")
-                        .description("채팅 REST는 Gateway가 검증한 "
+                        .description("채팅 REST는 Gateway가 붙이는 "
                                 + LoginMember.MEMBER_UUID_HEADER
-                                + "로 회원을 식별한다. "
-                                + "Swagger Authorize에 회원 UUID 문자열만 넣으면 각 API 요청 헤더에 붙는다. "
-                                + "JWT Bearer가 아니다.")
+                                + " + "
+                                + LoginMember.INTERNAL_TOKEN_HEADER
+                                + " 로 회원을 식별한다. "
+                                + "Swagger 직접 호출 시 Authorize에 둘 다 넣는다. "
+                                + "내부 토큰 subject는 회원 UUID와 같아야 한다. "
+                                + "로그인 JWT Bearer가 아니다.")
                         .version("v1"))
-                .components(new Components().addSecuritySchemes(
-                        MEMBER_UUID_AUTH,
-                        new SecurityScheme()
-                                .type(SecurityScheme.Type.APIKEY)
-                                .in(SecurityScheme.In.HEADER)
-                                .name(LoginMember.MEMBER_UUID_HEADER)
-                                .description("테스트용 회원 UUID. Authorize에 UUID만 넣는다 (Bearer 접두어 없음).")))
-                .addSecurityItem(new SecurityRequirement().addList(MEMBER_UUID_AUTH));
+                .components(new Components()
+                        .addSecuritySchemes(
+                                MEMBER_UUID_AUTH,
+                                new SecurityScheme()
+                                        .type(SecurityScheme.Type.APIKEY)
+                                        .in(SecurityScheme.In.HEADER)
+                                        .name(LoginMember.MEMBER_UUID_HEADER)
+                                        .description("테스트용 회원 UUID. Authorize에 UUID만 넣는다."))
+                        .addSecuritySchemes(
+                                INTERNAL_TOKEN_AUTH,
+                                new SecurityScheme()
+                                        .type(SecurityScheme.Type.APIKEY)
+                                        .in(SecurityScheme.In.HEADER)
+                                        .name(LoginMember.INTERNAL_TOKEN_HEADER)
+                                        .description("Gateway 내부 서명 JWT. subject=회원 UUID. "
+                                                + "로컬 시크릿은 chat LoginMember LOCAL_INTERNAL_SECRET과 같아야 한다.")))
+                .addSecurityItem(new SecurityRequirement()
+                        .addList(MEMBER_UUID_AUTH)
+                        .addList(INTERNAL_TOKEN_AUTH));
     }
 }
