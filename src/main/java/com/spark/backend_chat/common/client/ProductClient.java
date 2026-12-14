@@ -4,5 +4,5 @@ import java.util.UUID;
 
 public interface ProductClient {
 
-    UUID getSellerId(UUID productId);
+    ProductSnapshot getProduct(UUID productId);
 }

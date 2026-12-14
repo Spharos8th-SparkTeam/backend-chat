@@ -1,6 +1,7 @@
 package com.spark.backend_chat.room;
 
 import com.spark.backend_chat.common.client.ProductClient;
+import com.spark.backend_chat.common.client.ProductSnapshot;
 import com.spark.backend_chat.message.websocket.RoomSubscriptionCloser;
 import com.spark.backend_chat.common.error.BusinessException;
 import com.spark.backend_chat.common.error.ErrorCode;
@@ -25,6 +26,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.lang.reflect.Field;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -36,9 +38,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.doAnswer;
 
 @SpringBootTest
 class ChatRoomServiceReviewFixTest extends MongoTestSupport {
@@ -76,14 +79,20 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
-        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+        stubProduct(productId, sellerId, "테스트 상품", "10000", "thumb.jpg");
 
         ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
 
         assertThat(created.getBuyerId()).isEqualTo(buyerId);
         assertThat(created.getSellerId()).isEqualTo(sellerId);
         assertThat(created.getProductId()).isEqualTo(productId);
-        assertThat(chatRoomRepository.findByRoomUuid(created.getChatRoomId().toString())).isPresent();
+        assertThat(created.getProductTitle()).isEqualTo("테스트 상품");
+        assertThat(created.getProductPrice()).isEqualByComparingTo("10000");
+        assertThat(created.getProductThumbnailKey()).isEqualTo("thumb.jpg");
+        ChatRoom saved = chatRoomRepository.findByRoomUuid(created.getChatRoomId().toString()).orElseThrow();
+        assertThat(saved.getProductTitle()).isEqualTo("테스트 상품");
+        assertThat(saved.getProductPriceAmount()).isEqualByComparingTo("10000");
+        assertThat(saved.getProductThumbnailKey()).isEqualTo("thumb.jpg");
     }
 
     @Test
@@ -91,12 +100,13 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
-        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+        stubProduct(productId, sellerId, "재사용 상품", "2000", null);
 
         ChatRoomCreateResponse first = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
         ChatRoomCreateResponse second = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
 
         assertThat(second.getChatRoomId()).isEqualTo(first.getChatRoomId());
+        assertThat(second.getProductTitle()).isEqualTo("재사용 상품");
     }
 
     @Test
@@ -104,7 +114,7 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
-        when(productClient.getSellerId(productId)).thenReturn(UUID.randomUUID());
+        stubProduct(productId, UUID.randomUUID(), "불일치", "1", null);
 
         assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
                 .isInstanceOf(BusinessException.class)
@@ -130,7 +140,7 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
-        when(productClient.getSellerId(productId)).thenThrow(new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED));
+        when(productClient.getProduct(productId)).thenThrow(new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED));
 
         assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
                 .isInstanceOf(BusinessException.class)
@@ -144,7 +154,7 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
-        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+        stubProduct(productId, sellerId, "나간 방", "3000", "a.png");
         ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
         chatRoomService.leaveChatRoom(created.getChatRoomId(), buyerId);
 
@@ -159,12 +169,94 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
-        when(productClient.getSellerId(productId)).thenReturn(sellerId);
+        stubProduct(productId, sellerId, "구독 닫기", "4000", null);
         ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
 
         chatRoomService.leaveChatRoom(created.getChatRoomId(), buyerId);
 
         verify(roomSubscriptionCloser).close(created.getChatRoomId(), buyerId);
+    }
+
+    @Test
+    void getChatRoom_backfillsMissingProductSnapshot() {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoom(buyerId, sellerId, productId);
+        stubProduct(productId, sellerId, "백필 상품", "5500", "backfill.jpg");
+
+        ChatRoomCreateResponse response = chatRoomService.getChatRoom(roomId, buyerId);
+
+        assertThat(response.getProductTitle()).isEqualTo("백필 상품");
+        assertThat(response.getProductPrice()).isEqualByComparingTo("5500");
+        assertThat(response.getProductThumbnailKey()).isEqualTo("backfill.jpg");
+        ChatRoom saved = chatRoomRepository.findByRoomUuid(roomId.toString()).orElseThrow();
+        assertThat(saved.getProductTitle()).isEqualTo("백필 상품");
+        assertThat(saved.getProductSnapshotAttemptedAt()).isNotNull();
+    }
+
+    @Test
+    void getChatRooms_backfillsMissingProductSnapshot() {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoomWithMessage(buyerId, sellerId, productId);
+        stubProduct(productId, sellerId, "목록 백필", "7700", "list.jpg");
+
+        var rooms = chatRoomService.getChatRooms(buyerId);
+
+        assertThat(rooms).hasSize(1);
+        assertThat(rooms.get(0).getProductTitle()).isEqualTo("목록 백필");
+        assertThat(rooms.get(0).getProductPrice()).isEqualByComparingTo("7700");
+        assertThat(rooms.get(0).getProductThumbnailKey()).isEqualTo("list.jpg");
+        verify(productClient, times(1)).getProduct(productId);
+        ChatRoom saved = chatRoomRepository.findByRoomUuid(roomId.toString()).orElseThrow();
+        assertThat(saved.getProductTitle()).isEqualTo("목록 백필");
+        assertThat(saved.getProductSnapshotAttemptedAt()).isNotNull();
+    }
+
+    @Test
+    void getChatRoom_backfillFailure_keepsRoomAndDoesNotRetry() {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoom(buyerId, sellerId, productId);
+        when(productClient.getProduct(productId)).thenThrow(new BusinessException(ErrorCode.PRODUCT_LOOKUP_FAILED));
+
+        ChatRoomCreateResponse first = chatRoomService.getChatRoom(roomId, buyerId);
+        ChatRoomCreateResponse second = chatRoomService.getChatRoom(roomId, buyerId);
+
+        assertThat(first.getChatRoomId()).isEqualTo(roomId);
+        assertThat(first.getProductTitle()).isNull();
+        assertThat(first.getProductPrice()).isNull();
+        assertThat(second.getProductTitle()).isNull();
+        verify(productClient, times(1)).getProduct(productId);
+        ChatRoom saved = chatRoomRepository.findByRoomUuid(roomId.toString()).orElseThrow();
+        assertThat(saved.getProductSnapshotAttemptedAt()).isNotNull();
+        assertThat(saved.getProductTitle()).isNull();
+    }
+
+    @Test
+    void getChatRoom_invalidProductUuid_marksAttemptedWithoutFailing() {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        roomId = seedOpenRoom(buyerId, sellerId, productId);
+        mongoTemplate.updateFirst(
+                Query.query(Criteria.where("room_uuid").is(roomId.toString())),
+                new Update().set("product_uuid", "not-a-uuid"),
+                ChatRoom.class
+        );
+
+        ChatRoomCreateResponse response = chatRoomService.getChatRoom(roomId, buyerId);
+        chatRoomService.getChatRoom(roomId, buyerId);
+
+        assertThat(response.getChatRoomId()).isEqualTo(roomId);
+        assertThat(response.getProductId()).isNull();
+        assertThat(response.getProductTitle()).isNull();
+        verify(productClient, times(0)).getProduct(org.mockito.ArgumentMatchers.any());
+        ChatRoom saved = chatRoomRepository.findByRoomUuid(roomId.toString()).orElseThrow();
+        assertThat(saved.getProductSnapshotAttemptedAt()).isNotNull();
     }
 
     @Test
@@ -250,9 +342,17 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     }
 
     private UUID seedOpenRoom(UUID buyerId, UUID sellerId, UUID productId) {
+        return seedOpenRoom(buyerId, sellerId, productId, false);
+    }
+
+    private UUID seedOpenRoomWithMessage(UUID buyerId, UUID sellerId, UUID productId) {
+        return seedOpenRoom(buyerId, sellerId, productId, true);
+    }
+
+    private UUID seedOpenRoom(UUID buyerId, UUID sellerId, UUID productId, boolean withLastMessage) {
         Instant now = Instant.now();
         UUID roomUuid = UUID.randomUUID();
-        ChatRoom room = ChatRoom.builder()
+        ChatRoom.ChatRoomBuilder builder = ChatRoom.builder()
                 .roomUuid(roomUuid.toString())
                 .productUuid(productId.toString())
                 .buyerUuid(buyerId.toString())
@@ -271,10 +371,29 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
                                 .build()
                 ))
                 .createdAt(now)
-                .updatedAt(now)
-                .build();
-        chatRoomRepository.save(room);
+                .updatedAt(now);
+        if (withLastMessage) {
+            builder.lastMessageAt(now).lastMessagePreview("hi");
+        }
+        chatRoomRepository.save(builder.build());
         return roomUuid;
+    }
+
+    private void stubProduct(
+            UUID productId,
+            UUID sellerId,
+            String title,
+            String price,
+            String thumbnailFileName
+    ) {
+        when(productClient.getProduct(productId)).thenReturn(new ProductSnapshot(
+                productId,
+                title,
+                new BigDecimal(price),
+                sellerId,
+                "ON_SALE",
+                thumbnailFileName
+        ));
     }
 
     private ChatRoomCreateRequest createRequest(UUID productId, UUID sellerId) throws Exception {
