@@ -42,8 +42,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.springframework.dao.DuplicateKeyException;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -252,6 +259,71 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
                 .first()
                 .extracting(ChatRoom::getRoomUuid)
                 .isEqualTo(expected.toString());
+    }
+
+    @Test
+    void createChatRoom_duplicateKeyThenWinnerLeft_retriesCreate() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        stubProduct(productId, sellerId, "충돌 후 퇴장", "3300", null);
+        ChatRoomCreateResponse winner = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+        String winnerRoomUuid = winner.getChatRoomId().toString();
+        String buyerUuid = buyerId.toString();
+
+        AtomicInteger saveCalls = new AtomicInteger();
+        AtomicBoolean leftOnLookup = new AtomicBoolean(false);
+        AtomicInteger findCalls = new AtomicInteger();
+
+        doAnswer((invocation) -> {
+            if (saveCalls.getAndIncrement() == 0) {
+                throw new DuplicateKeyException("simulated active unique conflict");
+            }
+            // Spring Data repository spy 는 callRealMethod 불가 → mongoTemplate 저장
+            ChatRoom toSave = invocation.getArgument(0);
+            return mongoTemplate.save(toSave);
+        }).when(chatRoomRepository).save(any(ChatRoom.class));
+
+        doAnswer((invocation) -> {
+            int call = findCalls.getAndIncrement();
+            if (call == 0) {
+                // 생성 진입 시 동시 요청처럼 활성 방 없음으로 보고 insert 경로로 간다.
+                return Optional.empty();
+            }
+            if (call == 1 && leftOnLookup.compareAndSet(false, true)) {
+                // Dup 직후 재조회 전에 승자 방 퇴장 → 활성 방 없음 (서비스 재진입 없이 DB만 갱신)
+                Instant leftAt = Instant.now();
+                mongoTemplate.updateFirst(
+                        Query.query(Criteria.where("room_uuid").is(winnerRoomUuid)
+                                .and("participants.member_uuid").is(buyerUuid)),
+                        new Update()
+                                .set("participants.$.left_at", leftAt)
+                                .set("buyer_left_at", leftAt)
+                                .set("updated_at", leftAt),
+                        ChatRoom.class
+                );
+            }
+            // Spring Data 파생 쿼리는 spy callRealMethod 불가 → mongoTemplate으로 동일 조건 조회
+            ChatRoom found = mongoTemplate.findOne(
+                    Query.query(Criteria.where("product_uuid").is(productId.toString())
+                            .and("buyer_uuid").is(buyerUuid)
+                            .and("buyer_left_at").isNull())
+                            .with(Sort.by(Sort.Direction.DESC, "created_at")),
+                    ChatRoom.class
+            );
+            return Optional.ofNullable(found);
+        }).when(chatRoomRepository)
+                .findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(
+                        anyString(),
+                        anyString()
+                );
+
+        ChatRoomCreateResponse retried = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        assertThat(retried.getChatRoomId()).isNotEqualTo(winner.getChatRoomId());
+        ChatRoom left = chatRoomRepository.findByRoomUuid(winnerRoomUuid).orElseThrow();
+        assertThat(left.getBuyerLeftAt()).isNotNull();
+        assertThat(saveCalls.get()).isGreaterThanOrEqualTo(2);
     }
 
     @Test

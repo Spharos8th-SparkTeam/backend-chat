@@ -128,10 +128,22 @@ public class ChatRoomService {
                 .build();
     }
 
+    /** 활성 unique 충돌 직후 상대 방이 퇴장해 슬롯이 비는 경우 제한 재시도 */
+    private static final int MAX_ACTIVE_UNIQUE_RETRIES = 2;
+
     private ChatRoomCreateResponse createNewChatRoom(
             ProductSnapshot product,
             String buyerUuid,
             String sellerUuid
+    ) {
+        return createNewChatRoom(product, buyerUuid, sellerUuid, 0);
+    }
+
+    private ChatRoomCreateResponse createNewChatRoom(
+            ProductSnapshot product,
+            String buyerUuid,
+            String sellerUuid,
+            int activeUniqueRetry
     ) {
         Instant now = Instant.now();
         String productUuid = product.productId().toString();
@@ -171,10 +183,32 @@ public class ChatRoomService {
             );
             return toCreateResponse(saved);
         } catch (DuplicateKeyException ex) {
-            // 동시 생성 시 활성 방 unique 충돌이면 기존 활성 방 반환
-            return findActiveRoomForBuyer(productUuid, buyerUuid)
-                    .map((existing) -> toCreateResponseIfReusable(ensureProductSnapshot(existing, product), sellerUuid))
-                    .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
+            // 동시 생성: 활성 방이 있으면 재사용
+            Optional<ChatRoom> active = findActiveRoomForBuyer(productUuid, buyerUuid);
+            if (active.isPresent()) {
+                return toCreateResponseIfReusable(
+                        ensureProductSnapshot(active.get(), product),
+                        sellerUuid
+                );
+            }
+            // 충돌 직후 승자 방이 퇴장했거나 레거시 나간 방만 남은 경우 → 슬롯 비우고 제한 재시도
+            chatRoomRepository
+                    .findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(
+                            productUuid,
+                            buyerUuid
+                    )
+                    .filter((existing) -> !existing.isActiveParticipant(buyerUuid))
+                    .ifPresent((existing) -> markLegacyBuyerLeftAt(existing, buyerUuid));
+            if (activeUniqueRetry >= MAX_ACTIVE_UNIQUE_RETRIES) {
+                throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+            }
+            log.info(
+                    "활성 방 unique 충돌 후 재시도. productUuid={}, buyerUuid={}, retry={}",
+                    productUuid,
+                    buyerUuid,
+                    activeUniqueRetry + 1
+            );
+            return createNewChatRoom(product, buyerUuid, sellerUuid, activeUniqueRetry + 1);
         }
     }
 

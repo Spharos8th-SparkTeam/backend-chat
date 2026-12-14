@@ -108,6 +108,13 @@ chatDb.createCollection("chat_room", {
 
 chatDb.chat_room.createIndex({ room_uuid: 1 }, { unique: true, name: "uk_room_uuid" });
 // 활성 방(구매자 미퇴장)만 product+buyer unique. 나간 방 문서가 남아도 새 방 insert 가능.
+//
+// 기존 DB 전환 (인덱스 이름 반드시 문자열):
+//   1) 아래 partial unique 를 먼저 createIndex
+//   2) getIndexes() 로 "uk_room_product_buyer_active" 확인
+//   3) 그다음 dropIndex("uk_room_product_buyer")  // 없으면 무시
+//   → 전환 중에도 동시 생성 unique 가 한순간도 비지 않는다.
+//   4) 인덱스 전환 완료 후 chat-service(#51) 배포
 chatDb.chat_room.createIndex(
   { product_uuid: 1, buyer_uuid: 1 },
   {
