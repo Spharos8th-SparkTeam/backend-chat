@@ -25,7 +25,7 @@ eureka:
   instance:
     prefer-ip-address: true
 
-# frontend-user 117: objectKey = {prefix}/{memberId}/{uuid}.{ext}
+# frontend-user 119: objectKey = {prefix}/{uuid}.{ext}
 chat:
   media:
     object-key-prefix: ${CHAT_MEDIA_KEY_PREFIX:chat}

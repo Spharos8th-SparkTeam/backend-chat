@@ -15,40 +15,36 @@ class ChatObjectKeyPolicyTest {
     private final ChatObjectKeyPolicy policy = new ChatObjectKeyPolicy("chat", "https://cdn.example.com");
 
     @Test
-    void requireOwnedObjectKey_acceptsMatchingContract() {
-        UUID memberId = UUID.randomUUID();
-        String key = "chat/" + memberId + "/" + UUID.randomUUID() + ".JPEG";
+    void requireObjectKey_acceptsMatchingContract() {
+        String key = "chat/" + UUID.randomUUID() + ".JPEG";
 
-        assertThat(policy.requireOwnedObjectKey(key, memberId.toString())).isEqualTo(key);
+        assertThat(policy.requireObjectKey(key)).isEqualTo(key);
         assertThat(policy.extensionOf(key)).isEqualTo("jpeg");
         assertThat(policy.toMediaUrls(List.of(key)))
                 .containsExactly("https://cdn.example.com/" + key);
     }
 
     @Test
-    void requireOwnedObjectKey_rejectsForeignPrefixAndPathTricks() {
+    void requireObjectKey_rejectsWrongShapePrefixAndPathTricks() {
         UUID memberId = UUID.randomUUID();
+        String fileUuid = UUID.randomUUID().toString();
 
-        assertThatThrownBy(() -> policy.requireOwnedObjectKey(
-                "chat/" + UUID.randomUUID() + "/" + UUID.randomUUID() + ".png",
-                memberId.toString()
-        ))
+        assertThatThrownBy(() -> policy.requireObjectKey("chat/" + memberId + "/" + fileUuid + ".png"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_REQUEST);
 
-        assertThatThrownBy(() -> policy.requireOwnedObjectKey(
-                "chat/" + memberId + "/not-a-uuid.png",
-                memberId.toString()
-        ))
+        assertThatThrownBy(() -> policy.requireObjectKey("chat/not-a-uuid.png"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_REQUEST);
 
-        assertThatThrownBy(() -> policy.requireOwnedObjectKey(
-                "chat/" + memberId + "/../" + UUID.randomUUID() + ".png",
-                memberId.toString()
-        ))
+        assertThatThrownBy(() -> policy.requireObjectKey("product/" + fileUuid + ".png"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> policy.requireObjectKey("chat/../" + fileUuid + ".png"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_REQUEST);
@@ -57,6 +53,6 @@ class ChatObjectKeyPolicyTest {
     @Test
     void toMediaUrls_emptyWithoutBaseUrl() {
         ChatObjectKeyPolicy withoutBase = new ChatObjectKeyPolicy("chat", "");
-        assertThat(withoutBase.toMediaUrls(List.of("chat/a/b.png"))).isEmpty();
+        assertThat(withoutBase.toMediaUrls(List.of("chat/" + UUID.randomUUID() + ".png"))).isEmpty();
     }
 }

@@ -87,7 +87,7 @@ public class MessageService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_AUTHORIZED_OTHER));
 
         String body = normalizeBody(request.getContent());
-        List<MessageMedia> media = toMedia(request.getMediaKeys(), memberUuid);
+        List<MessageMedia> media = toMedia(request.getMediaKeys());
         if (body == null && media.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
@@ -613,7 +613,7 @@ public class MessageService {
         return content.trim();
     }
 
-    private List<MessageMedia> toMedia(List<String> mediaKeys, String senderMemberId) {
+    private List<MessageMedia> toMedia(List<String> mediaKeys) {
         if (mediaKeys == null || mediaKeys.isEmpty()) {
             return List.of();
         }
@@ -621,7 +621,7 @@ public class MessageService {
         Instant purgeAt = Instant.now().plus(90, ChronoUnit.DAYS);
         int sortOrder = 0;
         for (String mediaKey : mediaKeys) {
-            String objectKey = chatObjectKeyPolicy.requireOwnedObjectKey(mediaKey, senderMemberId);
+            String objectKey = chatObjectKeyPolicy.requireObjectKey(mediaKey);
             String extension = chatObjectKeyPolicy.extensionOf(objectKey);
             media.add(MessageMedia.builder()
                     .objectKey(objectKey)
