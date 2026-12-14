@@ -15,25 +15,31 @@ import com.spark.backend_chat.room.repository.ChatRoomRepository;
 import com.spark.backend_chat.room.service.ChatRoomService;
 import com.spark.backend_chat.support.MongoTestSupport;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.index.PartialIndexFilter;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +71,23 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     private UUID sellerId;
     private UUID productId;
     private UUID roomId;
+
+    @BeforeEach
+    void ensureActiveRoomPartialUniqueIndex() {
+        try {
+            mongoTemplate.indexOps(ChatRoom.class).dropIndex("uk_room_product_buyer");
+        } catch (Exception ignored) {
+            // 레거시 전체 unique가 없으면 무시
+        }
+        mongoTemplate.indexOps(ChatRoom.class).ensureIndex(
+                new Index()
+                        .on("product_uuid", Sort.Direction.ASC)
+                        .on("buyer_uuid", Sort.Direction.ASC)
+                        .unique()
+                        .named("uk_room_product_buyer_active")
+                        .partial(PartialIndexFilter.of(Criteria.where("buyer_left_at").isNull()))
+        );
+    }
 
     @AfterEach
     void cleanUp() {
@@ -167,6 +190,68 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         ChatRoom active = chatRoomRepository.findByRoomUuid(recreated.getChatRoomId().toString()).orElseThrow();
         assertThat(active.getBuyerLeftAt()).isNull();
         assertThat(active.isActiveParticipant(buyerId.toString())).isTrue();
+    }
+
+    @Test
+    void createChatRoom_legacyLeftRoom_preservesParticipantLeftAt() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        Instant leftAt = Instant.parse("2024-06-01T12:00:00Z");
+        UUID legacyRoomId = seedLegacyLeftRoomWithoutBuyerLeftAt(buyerId, sellerId, productId, leftAt);
+        stubProduct(productId, sellerId, "레거시 나감", "3100", null);
+
+        ChatRoomCreateResponse recreated = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        assertThat(recreated.getChatRoomId()).isNotEqualTo(legacyRoomId);
+        ChatRoom legacy = chatRoomRepository.findByRoomUuid(legacyRoomId.toString()).orElseThrow();
+        assertThat(legacy.getBuyerLeftAt()).isEqualTo(leftAt);
+        assertThat(chatRoomRepository.findByProductUuidAndBuyerUuid(productId.toString(), buyerId.toString()))
+                .filteredOn((room) -> room.getBuyerLeftAt() == null)
+                .hasSize(1)
+                .first()
+                .extracting(ChatRoom::getRoomUuid)
+                .isEqualTo(recreated.getChatRoomId().toString());
+    }
+
+    @Test
+    void createChatRoom_concurrentCreates_returnSameActiveRoomId() throws Exception {
+        buyerId = UUID.randomUUID();
+        sellerId = UUID.randomUUID();
+        productId = UUID.randomUUID();
+        stubProduct(productId, sellerId, "동시 생성", "3200", null);
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<UUID>> futures = new ArrayList<>();
+
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)).getChatRoomId();
+            }));
+        }
+
+        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+        start.countDown();
+        List<UUID> roomIds = new ArrayList<>();
+        for (Future<UUID> future : futures) {
+            roomIds.add(future.get(15, TimeUnit.SECONDS));
+        }
+        pool.shutdown();
+
+        assertThat(roomIds).isNotEmpty();
+        UUID expected = roomIds.get(0);
+        assertThat(roomIds).containsOnly(expected);
+        assertThat(chatRoomRepository.findByProductUuidAndBuyerUuid(productId.toString(), buyerId.toString()))
+                .filteredOn((room) -> room.getBuyerLeftAt() == null)
+                .hasSize(1)
+                .first()
+                .extracting(ChatRoom::getRoomUuid)
+                .isEqualTo(expected.toString());
     }
 
     @Test
@@ -381,6 +466,40 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
             builder.lastMessageAt(now).lastMessagePreview("hi");
         }
         chatRoomRepository.save(builder.build());
+        return roomUuid;
+    }
+
+    /** buyer_left_at 미설정 + 구매자 left_at 만 있는 레거시 나간 방 */
+    private UUID seedLegacyLeftRoomWithoutBuyerLeftAt(
+            UUID buyerId,
+            UUID sellerId,
+            UUID productId,
+            Instant buyerLeftAt
+    ) {
+        Instant created = buyerLeftAt.minusSeconds(3600);
+        UUID roomUuid = UUID.randomUUID();
+        chatRoomRepository.save(ChatRoom.builder()
+                .roomUuid(roomUuid.toString())
+                .productUuid(productId.toString())
+                .buyerUuid(buyerId.toString())
+                .sellerUuid(sellerId.toString())
+                .status(ChatRoomStatus.OPEN)
+                .participants(List.of(
+                        ChatParticipant.builder()
+                                .memberUuid(buyerId.toString())
+                                .role(ParticipantRole.BUYER)
+                                .unreadCount(0)
+                                .leftAt(buyerLeftAt)
+                                .build(),
+                        ChatParticipant.builder()
+                                .memberUuid(sellerId.toString())
+                                .role(ParticipantRole.SELLER)
+                                .unreadCount(0)
+                                .build()
+                ))
+                .createdAt(created)
+                .updatedAt(buyerLeftAt)
+                .build());
         return roomUuid;
     }
 

@@ -67,13 +67,21 @@ public class ChatRoomService {
         String buyerUuid = memberId.toString();
         String sellerUuid = sellerId.toString();
         String productUuid = request.getProductId().toString();
-        return findActiveRoomForBuyer(productUuid, buyerUuid)
-                .map((room) -> toCreateResponseIfReusable(ensureProductSnapshot(room, product), sellerUuid))
-                .orElseGet(() -> {
-                    // 나간 옛 방(레거시: buyer_left_at 미설정)은 unique에서 빼 두고 새 방 발급
-                    markLegacyLeftRooms(productUuid, buyerUuid);
-                    return createNewChatRoom(product, buyerUuid, sellerUuid);
-                });
+        // buyer_left_at null(필드 없음 포함) 조회 한 번으로 재사용·레거시 보정·신규 생성을 분기한다.
+        Optional<ChatRoom> roomWithNullBuyerLeftAt = chatRoomRepository
+                .findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(
+                        productUuid,
+                        buyerUuid
+                );
+        if (roomWithNullBuyerLeftAt.isPresent()) {
+            ChatRoom room = roomWithNullBuyerLeftAt.get();
+            if (room.isActiveParticipant(buyerUuid)) {
+                return toCreateResponseIfReusable(ensureProductSnapshot(room, product), sellerUuid);
+            }
+            // 레거시 나간 방: partial unique 슬롯을 비우기 위해 해당 방만 보정
+            markLegacyBuyerLeftAt(room, buyerUuid);
+        }
+        return createNewChatRoom(product, buyerUuid, sellerUuid);
     }
 
     public ChatRoomCreateResponse getChatRoom(UUID chatRoomId, UUID memberId) {
@@ -171,30 +179,26 @@ public class ChatRoomService {
     }
 
     private Optional<ChatRoom> findActiveRoomForBuyer(String productUuid, String buyerUuid) {
-        Optional<ChatRoom> byFlag = chatRoomRepository
-                .findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(productUuid, buyerUuid);
-        if (byFlag.isPresent() && byFlag.get().isActiveParticipant(buyerUuid)) {
-            return byFlag;
-        }
-        // buyer_left_at 없는 레거시 문서: 참여자 left_at으로 활성 여부 판단
-        return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid).stream()
-                .filter((room) -> room.isActiveParticipant(buyerUuid))
-                .findFirst();
+        return chatRoomRepository
+                .findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(productUuid, buyerUuid)
+                .filter((room) -> room.isActiveParticipant(buyerUuid));
     }
 
-    private void markLegacyLeftRooms(String productUuid, String buyerUuid) {
-        Instant now = Instant.now();
-        for (ChatRoom room : chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)) {
-            if (room.getBuyerLeftAt() != null || room.isActiveParticipant(buyerUuid)) {
-                continue;
-            }
-            Query query = new Query(Criteria.where("room_uuid").is(room.getRoomUuid())
-                    .and("buyer_left_at").isNull());
-            Update update = new Update()
-                    .set("buyer_left_at", now)
-                    .set("updated_at", now);
-            mongoTemplate.updateFirst(query, update, ChatRoom.class);
+    /** 레거시( buyer_left_at 미설정 ) 나간 방에 구매자 participants.left_at 을 복사한다. */
+    private void markLegacyBuyerLeftAt(ChatRoom room, String buyerUuid) {
+        Instant leftAt = room.findParticipant(buyerUuid)
+                .map(ChatParticipant::getLeftAt)
+                .orElse(null);
+        if (leftAt == null) {
+            return;
         }
+        Instant updatedAt = Instant.now();
+        Query query = new Query(Criteria.where("room_uuid").is(room.getRoomUuid())
+                .and("buyer_left_at").isNull());
+        Update update = new Update()
+                .set("buyer_left_at", leftAt)
+                .set("updated_at", updatedAt);
+        mongoTemplate.updateFirst(query, update, ChatRoom.class);
     }
 
     private ChatRoom ensureProductSnapshot(ChatRoom room) {
