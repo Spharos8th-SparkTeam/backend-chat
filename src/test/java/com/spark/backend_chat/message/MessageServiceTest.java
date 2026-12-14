@@ -266,7 +266,7 @@ class MessageServiceTest extends MongoTestSupport {
         MessageResponse mediaOnly = messageService.sendMessage(
                 roomId,
                 buyerId,
-                request(null, List.of(chatMediaKey()))
+                request(null, List.of(chatMediaKey(buyerId)))
         );
 
         assertThatThrownBy(() -> messageService.translateMessage(
@@ -371,7 +371,7 @@ class MessageServiceTest extends MongoTestSupport {
         UUID buyerId = UUID.randomUUID();
         UUID sellerId = UUID.randomUUID();
         roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
-        String objectKey = chatMediaKey();
+        String objectKey = chatMediaKey(buyerId);
 
         MessageResponse sent = messageService.sendMessage(
                 UUID.fromString(roomUuid),
@@ -396,7 +396,7 @@ class MessageServiceTest extends MongoTestSupport {
     }
 
     @Test
-    void sendMessage_rejectsMalformedMediaKey() throws Exception {
+    void sendMessage_rejectsForeignOrMalformedMediaKey() throws Exception {
         UUID buyerId = UUID.randomUUID();
         UUID sellerId = UUID.randomUUID();
         roomUuid = saveRoom(buyerId, sellerId).getRoomUuid();
@@ -405,7 +405,16 @@ class MessageServiceTest extends MongoTestSupport {
         assertThatThrownBy(() -> messageService.sendMessage(
                 roomId,
                 buyerId,
-                request(null, List.of("chat/" + buyerId + "/" + UUID.randomUUID() + ".png"))
+                request(null, List.of(chatMediaKey(sellerId)))
+        ))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> messageService.sendMessage(
+                roomId,
+                buyerId,
+                request(null, List.of("chat/" + UUID.randomUUID() + ".png"))
         ))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -423,7 +432,7 @@ class MessageServiceTest extends MongoTestSupport {
         assertThatThrownBy(() -> messageService.sendMessage(
                 roomId,
                 buyerId,
-                request(null, List.of("product/" + UUID.randomUUID() + ".png"))
+                request(null, List.of("product/" + buyerId + "/" + UUID.randomUUID() + ".png"))
         ))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -670,8 +679,8 @@ class MessageServiceTest extends MongoTestSupport {
         return request;
     }
 
-    private String chatMediaKey() {
-        return "chat/" + UUID.randomUUID() + ".png";
+    private String chatMediaKey(UUID memberId) {
+        return "chat/" + memberId + "/" + UUID.randomUUID() + ".png";
     }
 
     private MessageSendRequest request(String content, List<String> mediaKeys) throws Exception {

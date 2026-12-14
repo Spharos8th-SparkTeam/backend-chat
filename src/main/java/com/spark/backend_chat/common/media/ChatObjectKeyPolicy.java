@@ -11,8 +11,8 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * frontend-user 119 계약: objectKey = {@code {prefix}/{uuid}.{ext}}
- * (기본 prefix {@code chat}). 소유 확인은 Next 업로드 grant가 담당한다.
+ * frontend-user develop 채팅 업로드 계약:
+ * objectKey = {@code {prefix}/{memberId}/{uuid}.{ext}} (기본 prefix {@code chat}).
  */
 @Component
 public class ChatObjectKeyPolicy {
@@ -34,8 +34,8 @@ public class ChatObjectKeyPolicy {
         this.publicBaseUrl = normalizeBaseUrl(publicBaseUrl);
     }
 
-    public String requireObjectKey(String rawKey) {
-        if (rawKey == null || rawKey.isBlank()) {
+    public String requireOwnedObjectKey(String rawKey, String senderMemberId) {
+        if (rawKey == null || rawKey.isBlank() || senderMemberId == null || senderMemberId.isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         String objectKey = rawKey.trim();
@@ -44,13 +44,16 @@ public class ChatObjectKeyPolicy {
         }
 
         String[] parts = objectKey.split("/");
-        if (parts.length != 2) {
+        if (parts.length != 3) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         if (!objectKeyPrefix.equals(parts[0])) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
-        if (!FILE_NAME.matcher(parts[1]).matches()) {
+        if (!senderMemberId.equalsIgnoreCase(parts[1])) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        if (!FILE_NAME.matcher(parts[2]).matches()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         return objectKey;

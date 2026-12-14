@@ -13,7 +13,7 @@
 | 채팅방 나가기 | POST | /api/v1 | /chats/{chatRoomId}/leave | Header: X-Member-UUID | ChatRoomLeaveResponse | soft delete |
 | 채팅방 읽음 처리 | POST | /api/v1 | /chats/{chatRoomId}/read | Header: X-Member-UUID | ChatRoomReadResponse | 요청자 unread_count를 0으로 |
 | 메시지 목록 조회 | GET | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID | MessageResponse[] | systemCode, warningCode, purchaseId 포함 |
-| 메시지 전송 | POST | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID<br>body: content, mediaKeys | MessageResponse | media 최대 10. **업로드 URL은 채팅이 발급하지 않음**(Next→S3). mediaKeys는 objectKey(`chat/{uuid}.ext`). 응답에 mediaUrls(선택) |
+| 메시지 전송 | POST | /api/v1 | /chats/{chatRoomId}/messages | Header: X-Member-UUID<br>body: content, mediaKeys | MessageResponse | media 최대 10. **업로드 URL은 채팅이 발급하지 않음**(Next→S3). mediaKeys는 objectKey(`chat/{memberId}/{uuid}.ext`). 응답에 mediaUrls(선택) |
 | 시스템 메시지 생성 | POST | /api/v1 | /chats/{chatRoomId}/system-messages | Header: X-Member-UUID<br>body: systemCode, purchaseId, content | MessageResponse | PURCHASE_REQUEST / PAYMENT_REQUEST / PURCHASE_REJECTED |
 | 메시지 번역 | POST | /api/v1 | /chats/messages/{messageId}/translate | Header: X-Member-UUID<br>body: targetLanguage | MessageTranslateResponse | Google Cloud Translation API (Basic v2) |
 
@@ -29,7 +29,7 @@
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/read` | 내 unread를 0으로 |
 | ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}/messages` | 참여자만. 채팅 Mongo `messages` |
-| ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys(objectKey, ≤10, `chat/{uuid}.ext`). 1초 5회째 전송 후 10초 제한. 경고 문구면 시스템 경고 추가. 응답 `mediaUrls`는 `CHAT_MEDIA_PUBLIC_BASE_URL` 설정 시 |
+| ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys(objectKey, ≤10, `chat/{senderId}/{uuid}.ext`). 1초 5회째 전송 후 10초 제한. 경고 문구면 시스템 경고 추가. 응답 `mediaUrls`는 `CHAT_MEDIA_PUBLIC_BASE_URL` 설정 시 |
 | ❌ 없음 | POST | `/api/v1/chats/.../media/upload-url` | 채팅 직접 presign 안 함. Next `/api/media/upload-url` (purpose=chat) 사용 |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/system-messages` | 구매 카드. body: `systemCode`, `purchaseId`, `content` |
 | ✅ 가능 | POST | `/api/v1/chats/messages/{messageId}/translate` | Google Translation. body: `targetLanguage`(예: `en`, `ko`, `ceb`). 같은 언어는 캐시. 캐시 miss는 회원당 1초 5회 후 10초 제한. Google 키는 `x-goog-api-key` 헤더 |
@@ -43,8 +43,8 @@
 - 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
 - 채팅방 읽음: 요청자 `unread_count`만 0
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
-- 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장. `mediaKeys`는 Next가 준 S3 objectKey만 저장한다. 형식 `CHAT_MEDIA_KEY_PREFIX/{uuid}.{ext}`(기본 prefix `chat`, 확장자 png/jpg/jpeg/mp4/mov, 최대 10, 메타 `purge_at` 90일). 형식 불일치는 `INVALID_REQUEST(400, 4002)`. 소유 확인은 Next grant, S3 존재 여부는 저장 전 미검사. `CHAT_MEDIA_PUBLIC_BASE_URL`이 있으면 응답 `mediaUrls`에 `base+objectKey`를 채운다
-- 채팅 미디어 업로드(frontend-user #117):
+- 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장. `mediaKeys`는 Next가 준 S3 objectKey만 저장한다. 형식 `CHAT_MEDIA_KEY_PREFIX/{전송자 memberId}/{uuid}.{ext}`(기본 prefix `chat`, 확장자 png/jpg/jpeg/mp4/mov, 최대 10, 메타 `purge_at` 90일). 형식·전송자 불일치는 `INVALID_REQUEST(400, 4002)`. S3 존재 여부는 저장 전 미검사. `CHAT_MEDIA_PUBLIC_BASE_URL`이 있으면 응답 `mediaUrls`에 `base+objectKey`를 채운다
+- 채팅 미디어 업로드(frontend-user develop):
   1. 프론트 → Next: `/api/media/upload-url` (`purpose=chat`)
   2. Next → 프론트: uploadUrl + objectKey
   3. 프론트 → S3: PUT
@@ -70,4 +70,4 @@
 | 메시지 번역 | 완료 (Google Cloud Translation) |
 | 실시간(WebSocket) | 완료 (방 구독, 저장 후 푸시) |
 | 상품 스냅샷(카드) | 완료 (생성 저장 + 조회 1회 backfill, 실패 시 재시도 안 함) |
-| 미디어 업로드 | Next upload-url(purpose=chat) → S3 → 채팅 mediaKeys(objectKey 형식 검증, `chat/{uuid}.ext`). 선택적 mediaUrls |
+| 미디어 업로드 | Next upload-url(purpose=chat) → S3 → 채팅 mediaKeys(objectKey 형식·전송자 일치 검증, `chat/{memberId}/{uuid}.ext`). 선택적 mediaUrls |
