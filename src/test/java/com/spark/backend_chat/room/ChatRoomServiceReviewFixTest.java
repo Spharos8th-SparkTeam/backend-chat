@@ -70,7 +70,7 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     void cleanUp() {
         if (buyerId != null && productId != null) {
             chatRoomRepository.findByProductUuidAndBuyerUuid(productId.toString(), buyerId.toString())
-                    .ifPresent(chatRoomRepository::delete);
+                    .forEach(chatRoomRepository::delete);
         }
     }
 
@@ -150,7 +150,7 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
     }
 
     @Test
-    void createChatRoom_rejectsBuyerWhoAlreadyLeft() throws Exception {
+    void createChatRoom_createsNewRoomAfterBuyerLeft() throws Exception {
         buyerId = UUID.randomUUID();
         sellerId = UUID.randomUUID();
         productId = UUID.randomUUID();
@@ -158,10 +158,15 @@ class ChatRoomServiceReviewFixTest extends MongoTestSupport {
         ChatRoomCreateResponse created = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
         chatRoomService.leaveChatRoom(created.getChatRoomId(), buyerId);
 
-        assertThatThrownBy(() -> chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId)))
-                .isInstanceOf(BusinessException.class)
-                .extracting((ex) -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.CHAT_ROOM_ALREADY_LEFT);
+        ChatRoomCreateResponse recreated = chatRoomService.createChatRoom(buyerId, createRequest(productId, sellerId));
+
+        assertThat(recreated.getChatRoomId()).isNotEqualTo(created.getChatRoomId());
+        assertThat(recreated.getProductId()).isEqualTo(productId);
+        ChatRoom left = chatRoomRepository.findByRoomUuid(created.getChatRoomId().toString()).orElseThrow();
+        assertThat(left.getBuyerLeftAt()).isNotNull();
+        ChatRoom active = chatRoomRepository.findByRoomUuid(recreated.getChatRoomId().toString()).orElseThrow();
+        assertThat(active.getBuyerLeftAt()).isNull();
+        assertThat(active.isActiveParticipant(buyerId.toString())).isTrue();
     }
 
     @Test

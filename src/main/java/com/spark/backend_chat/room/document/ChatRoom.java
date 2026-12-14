@@ -52,6 +52,13 @@ public class ChatRoom {
     @Field("buyer_uuid")
     private String buyerUuid;
 
+    /**
+     * 구매자가 이 방에서 나간 시각. null이면 활성(같은 product+buyer unique 대상).
+     * 나간 뒤 새 방 생성 시 이전 방은 이 필드로 unique에서 빠진다.
+     */
+    @Field("buyer_left_at")
+    private Instant buyerLeftAt;
+
     @Field("seller_uuid")
     private String sellerUuid;
 

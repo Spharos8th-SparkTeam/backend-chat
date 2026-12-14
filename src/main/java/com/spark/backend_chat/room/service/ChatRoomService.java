@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -66,9 +67,13 @@ public class ChatRoomService {
         String buyerUuid = memberId.toString();
         String sellerUuid = sellerId.toString();
         String productUuid = request.getProductId().toString();
-        return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
+        return findActiveRoomForBuyer(productUuid, buyerUuid)
                 .map((room) -> toCreateResponseIfReusable(ensureProductSnapshot(room, product), sellerUuid))
-                .orElseGet(() -> createNewChatRoom(product, buyerUuid, sellerUuid));
+                .orElseGet(() -> {
+                    // 나간 옛 방(레거시: buyer_left_at 미설정)은 unique에서 빼 두고 새 방 발급
+                    markLegacyLeftRooms(productUuid, buyerUuid);
+                    return createNewChatRoom(product, buyerUuid, sellerUuid);
+                });
     }
 
     public ChatRoomCreateResponse getChatRoom(UUID chatRoomId, UUID memberId) {
@@ -100,6 +105,9 @@ public class ChatRoomService {
             Update update = new Update()
                     .set("participants.$.left_at", leftAt)
                     .set("updated_at", leftAt);
+            if (participant.getRole() == ParticipantRole.BUYER) {
+                update.set("buyer_left_at", leftAt);
+            }
 
             mongoTemplate.updateFirst(query, update, ChatRoom.class);
             log.info("채팅방 나가기 완료. roomUuid={}, memberUuid={}", roomUuid, memberUuid);
@@ -155,10 +163,37 @@ public class ChatRoomService {
             );
             return toCreateResponse(saved);
         } catch (DuplicateKeyException ex) {
-            // 동시 생성 시 unique(product, buyer) 충돌이면 기존 방 반환 (퇴장·판매자 일치 검증)
-            return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)
+            // 동시 생성 시 활성 방 unique 충돌이면 기존 활성 방 반환
+            return findActiveRoomForBuyer(productUuid, buyerUuid)
                     .map((existing) -> toCreateResponseIfReusable(ensureProductSnapshot(existing, product), sellerUuid))
                     .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR));
+        }
+    }
+
+    private Optional<ChatRoom> findActiveRoomForBuyer(String productUuid, String buyerUuid) {
+        Optional<ChatRoom> byFlag = chatRoomRepository
+                .findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(productUuid, buyerUuid);
+        if (byFlag.isPresent() && byFlag.get().isActiveParticipant(buyerUuid)) {
+            return byFlag;
+        }
+        // buyer_left_at 없는 레거시 문서: 참여자 left_at으로 활성 여부 판단
+        return chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid).stream()
+                .filter((room) -> room.isActiveParticipant(buyerUuid))
+                .findFirst();
+    }
+
+    private void markLegacyLeftRooms(String productUuid, String buyerUuid) {
+        Instant now = Instant.now();
+        for (ChatRoom room : chatRoomRepository.findByProductUuidAndBuyerUuid(productUuid, buyerUuid)) {
+            if (room.getBuyerLeftAt() != null || room.isActiveParticipant(buyerUuid)) {
+                continue;
+            }
+            Query query = new Query(Criteria.where("room_uuid").is(room.getRoomUuid())
+                    .and("buyer_left_at").isNull());
+            Update update = new Update()
+                    .set("buyer_left_at", now)
+                    .set("updated_at", now);
+            mongoTemplate.updateFirst(query, update, ChatRoom.class);
         }
     }
 
