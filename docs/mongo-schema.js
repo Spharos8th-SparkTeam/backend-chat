@@ -10,9 +10,9 @@ const chatDb = db.getSiblingDB("respark_chat");
 
 // -----------------------------------------------------
 // chat_room
-// - 상품당 구매자-판매자 1:1
+// - 상품당 구매자-판매자 1:1 (활성 방만: buyer_left_at null)
 // - last_message_at 이 null 이면 목록 미노출 (첫 메시지 전)
-// - 나가기는 participants[].left_at (영구 soft leave)
+// - 나가기는 participants[].left_at (영구 soft leave). 구매자면 buyer_left_at 도 설정
 // - 같은 발신자의 최근 1초 전송이 5건이 되는 순간 send_locked_until 로 10초간 후속 전송을 막는다
 // - recent_send_at 추가와 잠금은 방 문서 한 번 갱신으로 원자 처리한다. 1초가 지나도 잠금 시각까지 막는다
 // -----------------------------------------------------
@@ -107,9 +107,24 @@ chatDb.createCollection("chat_room", {
 });
 
 chatDb.chat_room.createIndex({ room_uuid: 1 }, { unique: true, name: "uk_room_uuid" });
+// 활성 방(구매자 미퇴장)만 product+buyer unique. 나간 방 문서가 남아도 새 방 insert 가능.
+//
+// 기존 DB 전환 (인덱스 이름 반드시 문자열):
+//   1) 아래 partial unique 를 먼저 createIndex
+//   2) getIndexes() 로 "uk_room_product_buyer_active" 확인
+//   3) dropIndex("uk_room_product_buyer")
+//      - IndexNotFound(이미 없음)만 무시, 권한 오류 등은 실패로 중단
+//   4) getIndexes() 로 active 존재 + legacy 없음을 검증. 실패 시 배포 금지
+//   → 전환 중에도 동시 생성 unique 가 한순간도 비지 않는다.
+//   5) 검증 통과 후 chat-service(#51) 배포
+//   상세: docs/migrate-uk-room-product-buyer-active.js
 chatDb.chat_room.createIndex(
   { product_uuid: 1, buyer_uuid: 1 },
-  { unique: true, name: "uk_room_product_buyer" },
+  {
+    unique: true,
+    name: "uk_room_product_buyer_active",
+    partialFilterExpression: { buyer_left_at: null },
+  },
 );
 chatDb.chat_room.createIndex(
   { "participants.member_uuid": 1, last_message_at: -1 },
