@@ -23,10 +23,10 @@
 
 | 연동 | Method | Path | 비고 |
 |---|---|---|---|
-| ✅ 가능 | POST | `/api/v1/chats` | 상품 상세의 판매자 UUID가 sellerId와 같을 때만 생성. 같은 상품·구매자는 기존 방 반환. 응답에 `productTitle`/`productPrice`/`productThumbnailKey` |
+| ✅ 가능 | POST | `/api/v1/chats` | 상품 상세의 판매자 UUID가 sellerId와 같을 때만 생성. 같은 상품·구매자 **활성** 방은 재사용. 구매자가 나간 뒤면 새 `chatRoomId` 발급. 응답에 `productTitle`/`productPrice`/`productThumbnailKey` |
 | ✅ 가능 | GET | `/api/v1/chats` | 목록. 메시지 있는 방만. `unreadCount` + 상품 스냅샷 포함 |
 | ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}` | 단건. 구매 검증용 UUID + 상품 스냅샷. 스냅샷 없으면 상품 API로 1회 backfill |
-| ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`left_at`) |
+| ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/leave` | soft leave (`participants.left_at`). 구매자면 `buyer_left_at`도 설정 |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/read` | 내 unread를 0으로 |
 | ✅ 가능 | GET | `/api/v1/chats/{chatRoomId}/messages` | 참여자만. 채팅 Mongo `messages` |
 | ✅ 가능 | POST | `/api/v1/chats/{chatRoomId}/messages` | 본문 또는 mediaKeys(objectKey, ≤10, `chat/{senderId}/{uuid}.ext`). 1초 5회째 전송 후 10초 제한. 경고 문구면 시스템 경고 추가. 응답 `mediaUrls`는 `CHAT_MEDIA_PUBLIC_BASE_URL` 설정 시 |
@@ -38,9 +38,9 @@
 ## stub / 구현 동작
 
 - 채팅방 목록: 참여 중(`left_at` null)이고 `last_message_at` 있는 방만 반환. `unreadCount`는 요청자 기준. 스냅샷이 없고 `product_snapshot_attempted_at`도 없으면 상품 API로 1회 backfill. 실패해도 방은 반환하고 시도 시각만 남겨 재호출하지 않음. 응답 `productTitle`/`productPrice`/`productThumbnailKey`는 null 가능(채팅 API 이름. DB·구매 쪽 금액 필드는 `productPriceAmount`)
-- 채팅방 생성: `GET /api/v1/products/{productUuid}`로 구매와 동일한 스냅샷(title/price/seller/thumbnail)을 받아 `sellerId` 검증 후 `chat_room`에 저장. 같은 상품·구매자 방은 재사용. thumbnail 없어도 생성 가능(null). 판매자 불일치는 `INVALID_REQUEST(400, 4002)`. 상품 조회 실패·필수 필드(title/price/seller) 누락은 `PRODUCT_LOOKUP_FAILED(502, 5020)`. 나간 구매자의 재생성은 `CHAT_ROOM_ALREADY_LEFT(409, 4090)`
+- 채팅방 생성: `GET /api/v1/products/{productUuid}`로 구매와 동일한 스냅샷(title/price/seller/thumbnail)을 받아 `sellerId` 검증 후 `chat_room`에 저장. 같은 상품·구매자 **활성** 방(`buyer_left_at` null·구매자 미퇴장)은 재사용. 구매자가 나간 뒤에는 새 `chatRoomId`를 발급하고 이전 대화는 이어지지 않는다. thumbnail 없어도 생성 가능(null). 판매자 불일치는 `INVALID_REQUEST(400, 4002)`. 상품 조회 실패·필수 필드(title/price/seller) 누락은 `PRODUCT_LOOKUP_FAILED(502, 5020)`
 - 채팅방 단건: 활성 참여자만. 스냅샷 없으면 목록과 같은 1회 backfill. 잘못된 `product_uuid`는 502 대신 카드 null + 시도 표시. 기존 `productId`/`sellerId`/`buyerId` 필드는 유지(구매 서비스 하위호환)
-- 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존)
+- 채팅방 나가기: `participants.$.left_at` 원자 갱신 (동시 퇴장 시 상대 `left_at` 보존). 구매자 퇴장 시 `buyer_left_at`도 설정해 활성 unique에서 제외
 - 채팅방 읽음: 요청자 `unread_count`만 0
 - 메시지 목록: 나가지 않은 참여자만 `messages`를 시간순으로 반환
 - 메시지 전송: `messages` 저장 후 `last_message_at`·미리보기·상대 `unread_count` 갱신. 최근 1초에 5건이면 `MESSAGE_SEND_LOCKED(429, 9000)`. 외부결제·개인정보 문구면 경고 시스템 메시지를 이어서 저장. `mediaKeys`는 Next가 준 S3 objectKey만 저장한다. 형식 `CHAT_MEDIA_KEY_PREFIX/{전송자 memberId}/{uuid}.{ext}`(기본 prefix `chat`, 확장자 png/jpg/jpeg/mp4/mov, 최대 10, 메타 `purge_at` 90일). 형식·전송자 불일치는 `INVALID_REQUEST(400, 4002)`. S3 존재 여부는 저장 전 미검사. `CHAT_MEDIA_PUBLIC_BASE_URL`이 있으면 응답 `mediaUrls`에 `base+objectKey`를 채운다

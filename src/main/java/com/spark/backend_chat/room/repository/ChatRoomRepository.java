@@ -10,7 +10,12 @@ public interface ChatRoomRepository extends MongoRepository<ChatRoom, String> {
 
     Optional<ChatRoom> findByRoomUuid(String roomUuid);
 
-    Optional<ChatRoom> findByProductUuidAndBuyerUuid(String productUuid, String buyerUuid);
+    Optional<ChatRoom> findFirstByProductUuidAndBuyerUuidAndBuyerLeftAtIsNullOrderByCreatedAtDesc(
+            String productUuid,
+            String buyerUuid
+    );
+
+    List<ChatRoom> findByProductUuidAndBuyerUuid(String productUuid, String buyerUuid);
 
     // 목록: 메시지가 한 건 이상 있는 방만 (last_message_at not null)
     List<ChatRoom> findByParticipantsMemberUuidAndLastMessageAtNotNullOrderByLastMessageAtDesc(
