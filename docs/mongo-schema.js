@@ -112,9 +112,12 @@ chatDb.chat_room.createIndex({ room_uuid: 1 }, { unique: true, name: "uk_room_uu
 // 기존 DB 전환 (인덱스 이름 반드시 문자열):
 //   1) 아래 partial unique 를 먼저 createIndex
 //   2) getIndexes() 로 "uk_room_product_buyer_active" 확인
-//   3) 그다음 dropIndex("uk_room_product_buyer")  // 없으면 무시
+//   3) dropIndex("uk_room_product_buyer")
+//      - IndexNotFound(이미 없음)만 무시, 권한 오류 등은 실패로 중단
+//   4) getIndexes() 로 active 존재 + legacy 없음을 검증. 실패 시 배포 금지
 //   → 전환 중에도 동시 생성 unique 가 한순간도 비지 않는다.
-//   4) 인덱스 전환 완료 후 chat-service(#51) 배포
+//   5) 검증 통과 후 chat-service(#51) 배포
+//   상세: docs/migrate-uk-room-product-buyer-active.js
 chatDb.chat_room.createIndex(
   { product_uuid: 1, buyer_uuid: 1 },
   {
